@@ -1,0 +1,39 @@
+# Build outputs
+build/
+out/
+cmake-build-*/
+bin/
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.exe
+*.pdb
+
+# CMake / tooling
+compile_commands.json
+.cache/
+CMakeUserPresets.json
+
+# Shader/SPIR-V build artifacts
+*.spv
+*.spv.*
+*.dxil
+
+# Captures and profiling
+*.rdc
+captures/
+
+# IDE / editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS
+.DS_Store
+
+# Local env / secrets
+.env
+*.local
