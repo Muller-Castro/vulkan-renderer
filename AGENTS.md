@@ -52,7 +52,21 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
 
 # Formatting / lint (git hooks run these automatically)
 pre-commit run --all-files
+
+# Equivalent developer shortcuts (see Justfile)
+just build        # configure + build linux-debug
+just test         # build + CTest
+just screenshot   # headless render to out.png
+just smoke        # CTest + lavapipe headless smoke test
+just bench        # release build + headless benchmark
+just lint         # pre-commit run --all-files
 ```
+
+Toolchain matrix: Clang is the primary Linux development compiler (sanitizer builds), GCC
+is validated for parity/CI, and MSVC is the Windows compiler. Pair POSIX `.sh` and PowerShell
+`.ps1` helper scripts in `scripts/` (see `scripts/README.md`); prefer CMake targets or `just`
+recipes when a script is not genuinely needed. Docker and the dev container are for
+build/test/headless rendering only — windowed mode runs natively (see `docs/PLAN.md`).
 
 Run focused tests while iterating; run the unit tests and the headless smoke test before
 considering a change done. Never bypass git hooks (`--no-verify`).

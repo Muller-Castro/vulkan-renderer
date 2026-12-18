@@ -100,6 +100,9 @@ primary way to run windowed mode:
 | Area | Decision | Rationale |
 |---|---|---|
 | Language / API | C++20, Vulkan 1.3 | Explicit modern API, sync2 + dynamic rendering |
+| Build system | CMake + Ninja + `CMakePresets.json` | Industry standard, first-class MSVC/Windows, FetchContent, CTest, `compile_commands.json` |
+| Compilers | Clang (primary Linux dev), GCC (CI parity), MSVC (Windows) | Broad compiler coverage; sanitizer-friendly Clang; MSVC required on Windows |
+| Formatting / analysis | `.clang-format`, `.clang-tidy`, `.clangd`, `.editorconfig`, pre-commit | Enforced consistently via git hooks and CI static checks |
 | Windowing | GLFW 3.4 (`GLFW_NO_API`), FetchContent pinned tag | Standard, lightweight, Win32 + Wayland/X11, easy headless |
 | Vulkan loading | volk (vendored) | Dynamic loading; no SDK needed to run on Windows/Linux |
 | GPU memory | VMA (vendored) | Industry-standard allocator; keeps focus on rendering |
@@ -112,9 +115,10 @@ primary way to run windowed mode:
 | Pipelines | Dynamic rendering | No legacy render-pass/framebuffer objects |
 | Sync | synchronization2 barriers via render graph | Explicit minimal stage/access masks, automatic layout transitions |
 | CI | GitHub Actions (free tier) | Linux build + lavapipe smoke; Windows MSVC build |
-| Tabs vs spaces | 4 spaces, `.clang-format` committed | Consistent style |
+| Tabs vs spaces | 4 spaces, `.clang-format` committed (120 columns, LF) | Consistent style |
 | Error handling | Fatal errors via checked helpers/asserts; RAII Vulkan wrappers | Simple, explicit lifecycle |
 | Benchmarking | Headless offscreen, vsync-independent, GPU timestamps + CPU wall time | Reproducible; state hardware/driver honestly |
+| Dev commands | `Justfile` recipes over CMake presets; helper scripts in `scripts/` | Ergonomic, consistent Linux/Windows commands |
 
 Dependencies policy: no git submodules. Tiny/single-header libraries are vendored under
 `third_party/<lib>/` with their license files; GLFW is fetched via CMake `FetchContent` pinned
@@ -128,10 +132,19 @@ to tag 3.4 with a `find_package(glfw3 3.4)` fallback.
 vulkan-renderer/
 ├── CMakeLists.txt
 ├── CMakePresets.json
+├── Justfile                      # developer commands over the presets
+├── Dockerfile / .dockerignore    # reproducible build + headless runtime image
+├── .devcontainer/                # dev container (Dockerfile + devcontainer.json)
+├── AGENTS.md / CLAUDE.md / .goosehints   # agent instructions (point at AGENTS.md)
 ├── LICENSE
 ├── README.md
-├── .clang-format
-├── .github/workflows/ci.yml
+├── .clang-format / .clang-tidy / .clangd
+├── .editorconfig / .gitattributes / .pre-commit-config.yaml
+├── .github/
+│   ├── workflows/ci.yml          # static checks + Linux/lavapipe + Windows builds
+│   ├── ISSUE_TEMPLATE/           # bug report + feature request
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── dependabot.yml            # weekly GitHub Actions updates
 ├── cmake/
 │   ├── CompileShaders.cmake      # HLSL -> SPIR-V via DXC (optional rebuild target)
 │   └── Dependencies.cmake        # GLFW FetchContent, vendored libs
@@ -145,6 +158,7 @@ vulkan-renderer/
 ├── assets/
 │   ├── models/  textures/  scenes/
 │   └── LICENSES/                 # third-party asset attribution
+├── scripts/                      # .sh/.ps1 helpers (+ README.md conventions)
 ├── shaders/
 │   ├── common/                   # shared HLSL headers: bindings, PBR, shadow sampling
 │   ├── *.hlsl                    # shadow, depth_prepass, forward_pbr, light_culling.comp,
@@ -175,6 +189,38 @@ vulkan-renderer/
 - `shaders` — optional custom target to recompile HLSL → SPIR-V with DXC.
 - Asset/shader files copied next to the executable at build time; runtime also falls back to
   the source tree path so the executable works from any working directory.
+
+### Developer tooling & conventions
+
+- **Build system:** CMake (not SCons). Presets (`linux-debug`, `linux-release`,
+  `windows-msvc`) produce `build/` with the executable at `build/vulkan_renderer`; warnings
+  are errors; `compile_commands.json` is exported for clangd/clang-tidy.
+- **Compilers:** Clang is the primary Linux development compiler (sanitizer support); GCC is
+  validated for parity/CI; MSVC builds on Windows. Portable C++20 only, with `#ifdef` guards
+  for any platform-specific code.
+- **Formatting / lint:** `.editorconfig` (4 spaces, LF, 120 columns, final newline);
+  `.clang-format` (LLVM base, spaces, pointer-left); `.clang-tidy` selected checks; `.clangd`
+  config. pre-commit hooks (run in git hooks and CI): file hygiene (shebangs, large files,
+  merge conflicts, YAML, EOF, whitespace, LF), `clang-format`, `ruff` (check + format for
+  Python), `shellcheck --severity=warning`, `codespell`. `third_party/`, `shaders/compiled/`,
+  and binary assets are excluded from hooks. Never bypass with `--no-verify`.
+- **Developer commands:** `Justfile` wraps the presets (`just build`, `release`, `test`, `run`,
+  `screenshot`, `smoke`, `bench`, `shaders`, `hooks`, `format`, `lint`, `clean`).
+- **Scripts:** POSIX `.sh` and PowerShell `.ps1` helpers live in `scripts/` (see
+  `scripts/README.md`): paired where practical, path-agnostic, executable with shebang,
+  shellcheck-clean, documented as added. Prefer CMake targets / `just` recipes when a script
+  is not genuinely needed.
+- **Containers:** `Dockerfile` builds and smoke-tests the renderer and ships a minimal
+  runtime + lavapipe image for headless runs; `.dockerignore` excludes build artifacts, git
+  metadata, and local-only files; `.devcontainer/` provides the same toolchain for VS Code.
+  Windowed mode is run natively, not in containers.
+- **GitHub metadata:** issue templates (bug/feature), PR template with verification checklist,
+  dependabot for GitHub Actions. Planned CI conventions: minimal `permissions: contents:
+  read`, PR concurrency cancellation, timeouts, pinned action SHAs, `persist-credentials:
+  false`, separate static-checks job (pre-commit), Ubuntu build + CTest + lavapipe smoke, and
+  Windows MSVC build + tests.
+- **Commits:** small, coherent, imperative messages; each commit builds and passes tests;
+  no build artifacts committed (precompiled `.spv` excepted).
 
 ---
 
