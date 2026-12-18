@@ -15,6 +15,25 @@ correctness/validation checks only and are never reported as GPU performance.
 The repository is container-agnostic and self-contained: standard CMake build, no hard-coded
 machine paths, and no requirement to run inside any particular environment.
 
+### Docker and dev containers
+
+The `Dockerfile`, `.dockerignore`, and `.devcontainer/` configuration provide a reproducible
+**build, test, and headless-render** environment (also used by CI): toolchain, Vulkan
+headers/validation layers, DXC, lavapipe, and GLFW build dependencies. They are not the
+primary way to run windowed mode:
+
+- **Native builds on Linux and Windows** are the intended way to run the interactive renderer
+  with a real GPU and a window.
+- **Inside a container**, `--headless` (screenshots, benchmarks, smoke tests) works without a
+  display server. Lavapipe (software Vulkan) works everywhere for correctness checks; on
+  Linux hosts a hardware GPU can be passed through (`--device /dev/dri`, plus
+  `nvidia-container-toolkit` for NVIDIA) for headless GPU runs.
+- **Windowed output inside Docker / Dev Containers** would require forwarding an X11 or
+  Wayland display socket together with the GPU device; this is fragile and not a supported
+  workflow. Docker Desktop on Windows/macOS does not provide Vulkan GPU passthrough.
+- The dev container is intended for editing, building, debugging, unit tests, and headless
+  runs — not for presenting the render window.
+
 ---
 
 ## Scope
