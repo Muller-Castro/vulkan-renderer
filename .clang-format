@@ -1,0 +1,49 @@
+# Formatting configuration for vulkan-renderer.
+# Run `pre-commit run clang-format --all-files` after changing this file.
+# Most values match the LLVM base style; only overrides are listed.
+
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++20
+
+# 4-space indentation, spaces only (see .editorconfig), 120-column limit.
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 120
+AccessModifierOffset: -4
+ContinuationIndentWidth: 8
+ConstructorInitializerIndentWidth: 8
+
+AlignAfterOpenBracket: DontAlign
+AlignEscapedNewlines: DontAlign
+AlignOperands: DontAlign
+AlignTrailingComments:
+  Kind: Never
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowShortFunctionsOnASingleLine: Inline
+BreakConstructorInitializers: AfterColon
+Cpp11BracedListStyle: false
+IndentCaseLabels: true
+InsertBraces: true
+KeepEmptyLinesAtTheStartOfBlocks: false
+PackConstructorInitializers: NextLine
+PointerAlignment: Left
+QualifierAlignment: Left
+RemoveSemicolon: true
+SpacesInLineCommentPrefix:
+  Minimum: 0 # Allow 0 for commented-out code; 1 for normal comments.
+  Maximum: -1
+
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: ^"(app|core|gfx|jobs|math|profiling|renderer|scene|util)/.*"$
+    Priority: 20
+  - Regex: ^<third_party/.*>$
+    Priority: 40
+  - Regex: ^<.*\.(h|hpp)>$
+    Priority: 60
+  - Regex: ^<.*>$
+    Priority: 70
+  - Regex: ^".*"$
+    Priority: 10

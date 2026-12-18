@@ -1,0 +1,32 @@
+# clangd configuration (https://clangd.llvm.org/config)
+
+CompileFlags:
+  CompilationDatabase: build
+  Add:
+    - -ferror-limit=100
+
+---
+
+# Suppress noisy diagnostics in headers that lack full context.
+If:
+  PathMatch: .*\.(h|hh|hpp|hxx|inl)
+
+CompileFlags:
+  Add:
+    - -Wno-unneeded-internal-declaration
+    - -Wno-unused-const-variable
+    - -Wno-unused-function
+    - -Wno-unused-variable
+
+---
+
+# Suppress diagnostics for third-party code and build outputs.
+If:
+  PathMatch:
+    - third_party/.*
+    - .*/third_party/.*
+    - build/.*
+    - .*/build/.*
+
+Diagnostics:
+  Suppress: "*"

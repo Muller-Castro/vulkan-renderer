@@ -1,0 +1,27 @@
+# Static-analysis configuration for vulkan-renderer.
+# Run with a compile_commands.json database, e.g.:
+#   cmake --preset linux-debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+#   run-clang-tidy -p build
+Checks:
+  - -*
+  - bugprone-use-after-move
+  - modernize-deprecated-headers
+  - modernize-redundant-void-arg
+  - modernize-use-bool-literals
+  - modernize-use-default-member-init
+  - modernize-use-nullptr
+  - performance-move-const-arg
+  - readability-braces-around-statements
+  - readability-operators-representation
+  - readability-redundant-member-init
+HeaderFileExtensions: ["", h, hh, hpp, hxx, inl]
+ImplementationFileExtensions: [c, cc, cpp, cxx]
+HeaderFilterRegex: (src|tests)/
+FormatStyle: file
+CheckOptions:
+  modernize-deprecated-headers.CheckHeaderFile: true
+  modernize-use-bool-literals.IgnoreMacros: false
+  modernize-use-default-member-init.IgnoreMacros: false
+  modernize-use-default-member-init.UseAssignment: true
+  readability-operators-representation.BinaryOperators: "&&;&=;&;|;~;!;!=;||;|=;^;^="
+  readability-operators-representation.OverloadedOperators: "&&;&=;&;|;~;!;!=;||;|=;^;^="
