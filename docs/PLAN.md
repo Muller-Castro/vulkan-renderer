@@ -1,0 +1,321 @@
+# Vulkan Renderer — Development Plan
+
+## Overview
+
+`vulkan-renderer` is a from-scratch **C++20 / Vulkan 1.3** real-time renderer. It is built to
+demonstrate explicit, modern graphics-API work: a render graph with automatic synchronization,
+forward+ physically based rendering, shadow mapping, HDR post-processing, compute-driven culling,
+multithreaded command recording, and built-in CPU/GPU profiling with a benchmark mode.
+
+**Target platforms:** Linux (primary) and Windows. The project requires a Vulkan 1.3 capable
+GPU and driver; any conformant implementation should work. A software Vulkan driver (Mesa
+lavapipe) is supported for headless runs and CI smoke tests — software-rendering results are
+correctness/validation checks only and are never reported as GPU performance.
+
+The repository is container-agnostic and self-contained: standard CMake build, no hard-coded
+machine paths, and no requirement to run inside any particular environment.
+
+---
+
+## Scope
+
+### Core (must ship)
+
+- **Vulkan 1.3 foundation:** instance/device/queues, validation layers (optional), dynamic
+  rendering, synchronization2, timeline semaphores, explicit memory management via VMA.
+- **Window + swapchain** through GLFW (`GLFW_NO_API`), with a **headless/offscreen mode** that
+  renders to an offscreen target and writes a PNG screenshot (used by CI and `--screenshot`).
+- **Render graph:** passes declare reads/writes with usage and layout; dependency inference and
+  topological ordering; automatic synchronization2 image/buffer barriers; transient image pool;
+  per-pass debug labels; graph compile logic covered by unit tests.
+- **Rendering pipeline (Forward+):**
+  1. Directional shadow map pass (depth-only, PCF).
+  2. Tile-based light-culling compute pass (per-tile visible light lists, bounded light count).
+  3. Depth pre-pass.
+  4. GPU mesh-culling compute pass (frustum cull instance AABBs/spheres → compacted visible
+     instance list + per-mesh indirect draw commands).
+  5. Forward PBR pass (metallic-roughness, normal mapping, tile light iteration, HDR RGBA16F).
+  6. Bloom (threshold + downsample/upsample chain).
+  7. Tonemap (exposure + ACES-style curve) to swapchain or offscreen target.
+- **Camera & 3D math:** GLM for primitives; own math module for camera projection (Vulkan clip
+  conventions), frustum extraction and AABB intersection, directional shadow-fit matrix, and
+  orbit/fly camera controller, with unit tests.
+- **Scene & assets:** glTF 2.0 loader (cgltf) with PBR materials/textures, procedural primitives
+  for ground/backdrop, demo scene with configurable instance counts, JSON-free scene builder in
+  code for reliability. Third-party assets only with compatible licenses and attribution
+  (CC0 or CC-BY with attribution page).
+- **Shaders:** HLSL compiled to SPIR-V with DXC (Vulkan bindings declared explicitly). Compiled
+  SPIR-V is committed under `shaders/compiled/` so running the renderer requires no shader
+  toolchain; rebuilding shaders with DXC is an optional CMake step.
+- **Multithreading:** small job system (thread pool, futures, `parallelFor`); optional
+  parallel command-buffer recording (one primary command buffer per pass, submitted in order)
+  and CPU reference path for culling comparison.
+- **Performance instrumentation:** CPU stage timings, GPU timestamp queries per pass and per
+  frame, benchmark CLI producing console summary (avg/min/max/p50/p95/p99) and CSV, plus
+  feature toggles for before/after measurements (`--no-gpu-cull`, `--no-depth-prepass`,
+  `--single-threaded`, `--no-bloom`).
+- **Tooling & docs:** CMake presets, warnings-as-errors, unit tests via CTest, GitHub Actions CI
+  (Linux build + lavapipe headless smoke test, Windows MSVC build), README with build/run
+  instructions, architecture documentation, benchmark methodology and measured results with
+  stated hardware/driver/API/resolution, RenderDoc capture instructions, screenshots.
+- **License:** MIT.
+
+### Stretch goals (priority order, only after core is solid)
+
+1. Compute mesh culling refinements / indirect draw count (`vkCmdDrawIndexedIndirect`).
+2. Multithreaded command recording / job system optimizations.
+3. Render-graph transient resource aliasing with measured memory savings.
+4. glTF/OBJ scene-file support (if assets need it) or additional scene definitions.
+5. Optional 4x MSAA.
+
+### Non-goals
+
+- No full game, editor, scripting language, asset cooker, netcode, or cross-API abstraction layer.
+- No copied engine/tutorial code and no copyrighted assets.
+- No claims of features or measurements that are not implemented and verified.
+
+---
+
+## Key decisions
+
+| Area | Decision | Rationale |
+|---|---|---|
+| Language / API | C++20, Vulkan 1.3 | Explicit modern API, sync2 + dynamic rendering |
+| Windowing | GLFW 3.4 (`GLFW_NO_API`), FetchContent pinned tag | Standard, lightweight, Win32 + Wayland/X11, easy headless |
+| Vulkan loading | volk (vendored) | Dynamic loading; no SDK needed to run on Windows/Linux |
+| GPU memory | VMA (vendored) | Industry-standard allocator; keeps focus on rendering |
+| Math | GLM (vendored headers) + own `math/` helpers | Reliable primitives + demonstrable 3D-math ownership |
+| Other deps | stb_image, stb_image_write, cgltf (vendored) | Minimal, permissive, single-header |
+| Shader language | HLSL → SPIR-V via DXC | HLSL is the common shading language; DXC is the current toolchain |
+| Shader delivery | Precompiled `.spv` committed; optional rebuild | Recruiter/user can run with no shader toolchain |
+| Lighting | Forward+ (tiled light culling) | Modern, visually strong, natural compute usage, simple barriers |
+| Assets | glTF path via cgltf; CC0/CC-BY assets or procedural | Asset-pipeline relevance; license-clean |
+| Pipelines | Dynamic rendering | No legacy render-pass/framebuffer objects |
+| Sync | synchronization2 barriers via render graph | Explicit minimal stage/access masks, automatic layout transitions |
+| CI | GitHub Actions (free tier) | Linux build + lavapipe smoke; Windows MSVC build |
+| Tabs vs spaces | 4 spaces, `.clang-format` committed | Consistent style |
+| Error handling | Fatal errors via checked helpers/asserts; RAII Vulkan wrappers | Simple, explicit lifecycle |
+| Benchmarking | Headless offscreen, vsync-independent, GPU timestamps + CPU wall time | Reproducible; state hardware/driver honestly |
+
+Dependencies policy: no git submodules. Tiny/single-header libraries are vendored under
+`third_party/<lib>/` with their license files; GLFW is fetched via CMake `FetchContent` pinned
+to tag 3.4 with a `find_package(glfw3 3.4)` fallback.
+
+---
+
+## Repository layout
+
+```
+vulkan-renderer/
+├── CMakeLists.txt
+├── CMakePresets.json
+├── LICENSE
+├── README.md
+├── .clang-format
+├── .github/workflows/ci.yml
+├── cmake/
+│   ├── CompileShaders.cmake      # HLSL -> SPIR-V via DXC (optional rebuild target)
+│   └── Dependencies.cmake        # GLFW FetchContent, vendored libs
+├── third_party/                  # vendored libs + their LICENSE files
+├── docs/
+│   ├── PLAN.md                   # this file
+│   ├── ARCHITECTURE.md           # render graph, passes, barriers, design rationale
+│   ├── BENCHMARKING.md           # methodology + measured results
+│   ├── RENDERDOC.md              # capture instructions
+│   └── images/                   # screenshots, diagrams
+├── assets/
+│   ├── models/  textures/  scenes/
+│   └── LICENSES/                 # third-party asset attribution
+├── shaders/
+│   ├── common/                   # shared HLSL headers: bindings, PBR, shadow sampling
+│   ├── *.hlsl                    # shadow, depth_prepass, forward_pbr, light_culling.comp,
+│   │                             #   mesh_culling.comp, bloom_*, tonemap
+│   └── compiled/                 # committed SPIR-V
+├── src/
+│   ├── main.cpp                  # CLI parsing + entry
+│   ├── app/                      # Application loop, Window (GLFW), CameraController, CLI
+│   ├── core/                     # VulkanContext, Swapchain, GpuAllocator (VMA),
+│   │                             #   DescriptorAllocator, PipelineBuilder, ShaderModule, DebugUtils
+│   ├── math/                     # Camera, Frustum, Aabb, shadow fit, quaternion helpers
+│   ├── gfx/                      # RenderGraph, TransientPool, Barriers, CommandBuffer utils, GpuTimer
+│   ├── renderer/                 # Renderer + passes: Shadow, LightCull, DepthPrepass, MeshCull,
+│   │                             #   ForwardPbr, Bloom, Tonemap; FrameResources
+│   ├── scene/                    # Mesh, Material, Texture, GltfLoader, DemoScene/SceneBuilder
+│   ├── jobs/                     # JobSystem (thread pool, futures, parallelFor)
+│   ├── profiling/                # FrameStats, BenchmarkRunner, CSV output
+│   └── util/                     # logging, file IO, PNG writer, CLI flags
+├── tests/                        # assert-based unit tests (math, render graph, jobs)
+└── tools/                        # small scripts (e.g., asset inspection) if needed
+```
+
+### Build targets
+
+- `vr` — static library containing all engine code.
+- `vulkan_renderer` — executable (`main.cpp`).
+- `vr_tests` — unit tests registered with CTest.
+- `shaders` — optional custom target to recompile HLSL → SPIR-V with DXC.
+- Asset/shader files copied next to the executable at build time; runtime also falls back to
+  the source tree path so the executable works from any working directory.
+
+---
+
+## Module responsibilities
+
+### `core/`
+
+- `VulkanContext`: volk init, instance creation, optional validation/debug-utils, physical
+  device selection (prefer discrete GPU; CLI override by name substring or index), logical
+  device with enabled features (synchronization2, dynamic rendering, timeline semaphores,
+  `shaderSampledImageArrayDynamicIndexing`, sampler anisotropy), graphics/compute queue.
+- `Window`: GLFW wrapper (`GLFW_NO_API`), surface creation for Wayland/X11/Windows, resize
+  callbacks, mode switch for headless (no window/surface). Interactive camera input.
+- `Swapchain`: surface format/present mode selection, image views, acquire/present, recreate.
+  In headless mode replaced by a fixed-size offscreen color target.
+- `GpuAllocator`: VMA wrapper; buffer/image creation helpers, staging uploads, image view
+  helpers, mip generation via `vkCmdBlitImage`.
+- `PipelineBuilder`, `ShaderModule`, `DescriptorAllocator`, `DebugUtils`: concise helpers with
+  debug names on every object.
+
+### `gfx/` — render graph
+
+- Declares transient/imported images and buffers and passes; passes declare reads/writes with
+  desired usage/layout/access/stage, and optionally color/depth attachments for dynamic
+  rendering.
+- `compile()`: reference counting for first/last use → topological order (Kahn;
+  write-before-read/write ordering) → synchronization2 barrier schedule (image layout
+  transitions + buffer memory barriers) → transient image allocation from a per-frame pool
+  with non-overlapping reuse (peak-live vs requested bytes reported).
+- `execute()`: emits barriers, debug labels and calls pass callbacks; supports single-CB
+  serial execution and per-pass parallel recording.
+- `GpuTimer`: timestamp query pools per frame-in-flight; per-pass begin/end writes; results
+  read back after fence wait and converted with `timestampPeriod`.
+
+### `renderer/`
+
+- `Renderer` owns persistent resources (shadow map, instance/light buffers, light grid,
+  indirect draw buffer, material textures, HDR/bloom targets, descriptor sets per frame slot)
+  and builds the render graph each frame.
+- Passes:
+  - `ShadowPass`: orthographic light-space matrix fit to scene bounds, 2048² `D32_FLOAT`,
+    PCF sampling.
+  - `LightCullPass` (compute): per-tile (e.g., 16×16) light bounds test; compact per-tile
+    light index lists; bounded per-tile count.
+  - `DepthPrepass`: depth-only pipeline; forward pass uses `EQUAL` depth test with no writes.
+  - `MeshCullPass` (compute): frustum test of instance bounds; atomic append to per-mesh
+    visible list; writes `VkDrawIndexedIndirectCommand` instance counts; visible-count stats.
+  - `ForwardPbrPass`: dynamic rendering into RGBA16F; vertex shader fetches instance from
+    `visibleIndices[gl_InstanceIndex]` and reads instance SSBO; PBR direct lighting + shadow +
+    tile lights; normal/Bloom inputs.
+  - `BloomPass`: threshold + 5-level downsample/upsample chain.
+  - `TonemapPass`: exposure + ACES curve; writes swapchain image or offscreen target.
+- GPU-culling output and CPU-culling reference path share the same draw-data layout so
+  `--no-gpu-cull` produces an apples-to-apples comparison.
+
+### `scene/`
+
+- Runtime data: `Mesh` (vertex/index buffers, AABB), `Material` (factors + texture indices),
+  `Texture` (sRGB/linear formats, mips), `Instance` (transform, mesh/material id, bounds),
+  `Light` (directional + point/spot), `Camera`.
+- `GltfLoader` (cgltf): nodes/hierarchy transform flattening, primitives, materials, textures
+  from embedded `.glb`/external files; recenter/scale into scene units.
+- `DemoScene`: loads selected assets (or procedural primitives), scatters N instances in a
+  grid with deterministic pseudo-random rotation/scale, adds colored point lights and a key
+  directional light, fits camera; `--instances N` controls scale for benchmarks.
+
+### `jobs/`
+
+- Thread pool with `std::thread`, task queue, `submit`/futures, `parallelFor(count, grain, fn)`.
+- Used for scene updates, CPU-culling baseline, and per-pass command-buffer recording.
+- Correctness covered by unit tests (parallel sums, nested/parallel tasks).
+
+### `profiling/`
+
+- `FrameStats`: CPU timings per stage (scene update, culling, graph compile, recording,
+  submit, wait) and GPU timestamps per pass + total.
+- `BenchmarkRunner`: warmup frames, N measured frames, collects frame times; outputs console
+  table (avg/min/max/p50/p95/p99, FPS) and CSV (`frame,cpu_ms,gpu_ms,<pass>...`).
+- Reports visible/total instance stats and transient memory stats.
+
+### `app/` & CLI
+
+Flags: `--headless`, `--benchmark`, `--frames N`, `--warmup N`, `--width`, `--height`,
+`--vsync`, `--device <name|index>`, `--scene <name>`, `--instances N`, `--screenshot <path>`,
+`--csv <path>`, `--validation`, `--stats`, `--no-gpu-cull`, `--no-depth-prepass`,
+`--single-threaded`, `--no-bloom`, `--help`.
+
+Interactive controls: orbit/fly camera (WASD/QE, mouse drag, scroll), `P` pause animation,
+`F12` screenshot, `Esc` quit.
+
+---
+
+## Render pass order & data flow (per frame)
+
+1. **Scene update** (CPU): camera matrices, light list, instance transforms.
+2. **Shadow pass**: depth-only directional shadow map (dynamic rendering; scene instances).
+3. **Light culling compute**: build per-tile light lists from point lights + camera data.
+4. **Depth prepass**: depth buffer from scene instances.
+5. **Mesh culling compute**: frustum test instances → visible lists + indirect draw counts.
+6. **Forward PBR pass**: HDR RGBA16F; depth `EQUAL` read-only; tile light loop; shadow map.
+7. **Bloom**: threshold + downsample/upsample chain (transient HDR mips).
+8. **Tonemap**: exposure + ACES → swapchain image or offscreen RGBA8 target.
+9. **Offscreen readback** (headless/screenshot): copy → staging buffer → PNG.
+
+`vkQueueSubmit` batches the frame with binary semaphores for acquire/present and a fence per
+frame-in-flight; 2 frames in flight. In headless/benchmark mode no swapchain is used; each
+frame is fence-synchronized for timestamp readback.
+
+---
+
+## Shader pipeline
+
+- HLSL files under `shaders/`, shared code in `shaders/common/`.
+- Bindings declared explicitly with `[[vk::binding(binding, set)]]`; push constants with
+  `[[vk::push_constant]]`. Descriptor sets: set 0 = per-frame globals (UBO + scene SSBOs);
+  set 1 = pass resources (textures/samplers, intermediate images); set 2 = per-pass data as
+  needed.
+- Compiled with DXC: `dxc -T <vs_6_0|ps_6_0|cs_6_0> -E main -spirv -fspv-target-env=vulkan1.3`.
+- Committed SPIR-V in `shaders/compiled/` is the default runtime source; `shaders` CMake target
+  recompiles when DXC is found (Vulkan SDK on Windows: `%VULKAN_SDK%/Bin/dxc.exe`; Linux
+  package or official release).
+
+---
+
+## Testing & CI
+
+- **Unit tests (`vr_tests`, CTest):** math conventions (Vulkan 0..1 depth, frustum extraction
+  vs known AABBs, quaternion/matrix equivalence, shadow-fit matrix), render-graph topological
+  sort + barrier/dependency logic, job system.
+- **Headless smoke test:** `vulkan_renderer --headless --screenshot out.png --frames 3` under
+  selected driver (lavapipe via `VK_ICD_FILENAMES`); verifies exit code, PNG output non-empty.
+- **GitHub Actions:** `ubuntu-latest` job installs build deps + Mesa lavapipe, builds, runs
+  unit tests + lavapipe smoke test; `windows-latest` job configures/builds with MSVC
+  (warnings-as-errors) and runs unit tests.
+
+---
+
+## Milestones
+
+Compressed schedule (weekend implementation sprint; milestones reported as completed):
+
+1. **Setup & first pixels** — toolchain verified; repo skeleton + CMake + vendored deps +
+   GLFW; Vulkan instance/device; headless clear + PNG screenshot; lavapipe smoke test;
+   validation layers active.
+2. **Render graph** — graph compile/sort/barriers/transient pool + unit tests; swapchain
+   windowed clear + headless clear both working.
+3. **Real rendering** — math/camera/frustum; scene + glTF assets; shadow map; forward+ PBR
+   with tiled light culling; depth prepass; HDR bloom + tonemap; screenshots.
+4. **Optimization & profiling** — GPU timestamps, CPU timings, benchmark CLI/CSV; GPU mesh
+   culling + indirect draws; parallel command-buffer recording; before/after measurements
+   (GPU culling vs CPU, depth prepass on/off, MT recording on/off) recorded on the actual GPU.
+5. **Polish & publish-ready** — RenderDoc capture/instructions; README, ARCHITECTURE,
+   BENCHMARKING, RENDERDOC, screenshots; CI workflow; unit tests green; clean commits; final
+   honesty/license/placeholder audit.
+
+---
+
+## Risks / items to confirm during implementation
+
+- DXC availability and HLSL→SPIR-V binding semantics verified early with a minimal shader.
+- Asset license/size check (Godot `tps-demo` vs Kenney CC0 vs procedural) before committing.
+- RenderDoc usability in a headless/Wayland environment; document capture steps honestly.
+- Keep repo size reasonable (assets trimmed, no binaries other than committed `.spv`).
