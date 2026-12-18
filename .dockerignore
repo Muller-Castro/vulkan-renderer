@@ -1,13 +1,66 @@
 # Never send local/private or build artifacts into the image build context
-.git
-.gitignore
-build
-out
+
+# Build artifacts
+build/
+out/
 cmake-build-*/
-bin
-.cache
+bin/
+.cache/
 CMakeUserPresets.json
-captures
+compile_commands.json
+captures/
 *.rdc
 *.log
+
+# Git and CI
+.git/
+.github/
+.gitignore
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
 .DS_Store
+
+# Environment and local configuration
+.env
+.env.*
+*.local
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.bak
+*.backup
+*.old
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Archives
+*.tar
+*.tar.gz
+*.tar.bz2
+*.zip
+*.7z
+
+# Docker files (not needed inside the build context)
+Dockerfile
+.dockerignore
+.devcontainer/
+
+# OS junk
+Thumbs.db
+ehthumbs.db
+.directory
+.Trash-*
+.AppleDouble
+.LSOverride
