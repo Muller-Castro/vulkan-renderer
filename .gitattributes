@@ -1,0 +1,27 @@
+# Properly detect languages on GitHub
+*.h linguist-language=C++
+*.hpp linguist-language=C++
+*.inl linguist-language=C++
+*.hlsl linguist-language=HLSL
+*.hlsli linguist-language=HLSL
+*.comp linguist-language=HLSL
+third_party/* linguist-vendored
+shaders/compiled/* linguist-generated=true
+
+# Normalize EOL for all files that Git considers text files
+* text=auto eol=lf
+# Except for Windows-only / Visual Studio files
+*.bat eol=crlf
+*.sln eol=crlf
+*.vcxproj eol=crlf
+
+# Binary files that must never be modified by EOL or diff filters
+*.spv binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.glb binary
+*.bin binary
