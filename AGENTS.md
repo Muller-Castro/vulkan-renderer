@@ -1,74 +1,182 @@
 # Agent Notes — vulkan-renderer
 
-This repository is a public, from-scratch **C++20 / Vulkan 1.3** real-time renderer built as a
-graphics programming portfolio project. It aims to demonstrate explicit modern-API rendering:
-a render graph with automatic synchronization, forward+ PBR lighting, shadow mapping, HDR
+`vulkan-renderer` is a public, from-scratch **C++20 / Vulkan 1.3** real-time renderer built as
+a graphics programming portfolio project. It demonstrates explicit modern-API rendering: a
+render graph with automatic synchronization, forward+ PBR lighting, shadow mapping, HDR
 post-processing, compute-driven culling, multithreaded command recording, and built-in
 CPU/GPU profiling with a benchmark mode.
 
-The full development plan, module responsibilities, pass order, CLI flags, and milestones live
-in [`docs/PLAN.md`](docs/PLAN.md). Read it before making structural changes.
+The full development plan — scope, architecture, module responsibilities, pass order, CLI
+flags, and milestones — lives in [`docs/PLAN.md`](docs/PLAN.md). Read it before making
+structural changes; it is the source of truth for scope.
 
 ## Platform & build expectations
 
-- **Linux (primary) and Windows** must both build and run. Keep the project container-agnostic:
-  no machine-specific or environment-specific assumptions in code, CMake, or docs.
+- **Linux (primary) and Windows** must both build and run. Keep the project
+  container-agnostic: no machine-specific or environment-specific assumptions in code, CMake,
+  or docs.
 - Requires a Vulkan 1.3-capable GPU/driver to run. Headless/offscreen mode must work with a
-  software Vulkan driver (Mesa lavapipe) for CI smoke tests.
+  software Vulkan driver (Mesa lavapipe) for CI smoke tests; never present software-rendering
+  results as GPU performance.
 - Dependencies: GLFW via CMake `FetchContent` (pinned tag) with `find_package` fallback;
   volk, VMA, stb_image, stb_image_write, cgltf, and GLM vendored in `third_party/` with their
-  license files. No git submodules.
-- Shaders: HLSL compiled to SPIR-V with DXC; committed SPIR-V lives in `shaders/compiled/` and
-  is the default runtime source. Rebuilding shaders via CMake is optional and requires DXC.
-- CMake + Ninja, C++20, warnings-as-errors; `vr` static library, `vulkan_renderer` executable,
-  `vr_tests` tests registered with CTest.
+  license files. No git submodules. Do not modify vendored code; update via a clear vendoring
+  commit with upstream version/license noted.
+- Shaders: HLSL compiled to SPIR-V with DXC; committed SPIR-V lives in `shaders/compiled/`
+  and is the default runtime source. Rebuilding shaders via CMake is optional and requires
+  DXC.
+- CMake + Ninja, C++20, warnings-as-errors; `vr` static library, `vulkan_renderer`
+  executable, `vr_tests` tests registered with CTest.
 - Do not commit build outputs (`build/`, binaries, caches, captures). Committed precompiled
   `.spv` shaders are the only intentional binary artifacts.
 
-## Truthfulness rules
+## Setup and commands
 
-- Report only measurements that were actually produced by this project, and always state the
-  hardware, driver, API version, resolution, and settings alongside them.
-- Never present software-rendering (lavapipe/llvmpipe) results as GPU performance; label them
-  as correctness/smoke-test runs.
-- Do not fake benchmarks, skip correctness checks, or describe features that are not actually
-  implemented and tested. Incomplete or experimental features must be clearly marked in the
-  README and docs.
-- Keep documentation and code accurate to what is in the tree; update docs when behaviour or
-  measurements change.
+Install the toolchain per your distribution/OS (C++20 compiler, CMake, Ninja, Vulkan
+headers/loader, optional validation layers and DXC, GLFW build dependencies). Then:
+
+```bash
+# Configure / build (preset names to be finalized with CMakePresets.json)
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+
+# Tests
+ctest --test-dir build --output-on-failure
+
+# Headless render + PNG screenshot (works without a display)
+./build/vulkan_renderer --headless --screenshot out.png --frames 3
+
+# Force software Vulkan (lavapipe) for CI-style smoke tests
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+    ./build/vulkan_renderer --headless --screenshot out.png --frames 3
+
+# Formatting / lint (git hooks run these automatically)
+pre-commit run --all-files
+```
+
+Run focused tests while iterating; run the unit tests and the headless smoke test before
+considering a change done. Never bypass git hooks (`--no-verify`).
+
+## Repository structure
+
+```
+src/app/          Application loop, GLFW window, camera controller, CLI
+src/core/         VulkanContext, Swapchain, GpuAllocator (VMA), pipelines, descriptors, debug utils
+src/gfx/          RenderGraph, transient pool, barriers, command-buffer helpers, GpuTimer
+src/renderer/     Renderer + passes (shadow, light cull, depth prepass, mesh cull, PBR, bloom, tonemap)
+src/scene/        Mesh, Material, Texture, glTF loader, demo scene
+src/math/         Camera, frustum, AABB, shadow-fit helpers, camera controller
+src/jobs/         JobSystem (thread pool, futures, parallelFor)
+src/profiling/    FrameStats, BenchmarkRunner, CSV output
+src/util/         Logging, file IO, PNG writer, CLI flags
+shaders/          HLSL sources + common headers; shaders/compiled/ has committed SPIR-V
+tests/            Unit tests (math, render graph, job system)
+assets/           Self-authored or licensed assets + assets/LICENSES/ attribution
+docs/             PLAN.md, ARCHITECTURE.md, BENCHMARKING.md, RENDERDOC.md, images
+```
 
 ## Working conventions
 
-- Commit in coherent, self-contained steps with clear messages; keep unrelated changes out.
-- Keep code readable, documented, and justified: explicit synchronization, named resources,
-  debug labels on Vulkan objects and render-graph passes.
-- Follow the committed `.clang-format` (4 spaces, consistent with existing files).
-- Handle Vulkan errors with checked helpers/via RAII wrappers; avoid silent failures.
-- Prefer small, testable modules. Add/extend unit tests in `tests/` for pure logic such as
-  math conventions, render-graph ordering/barriers, and the job system.
-- Document new architectural decisions in `docs/ARCHITECTURE.md`, benchmarks and methodology
-  in `docs/BENCHMARKING.md`, and capture workflows in `docs/RENDERDOC.md`.
-- Run the unit tests and the headless smoke test before considering a change done:
-  - `cmake --preset <preset>` / `cmake --build --preset <preset>`
-  - `ctest --test-dir build --output-on-failure`
-  - `vulkan_renderer --headless --screenshot out.png --frames 3`
+- Work in small, coherent, self-contained commits with clear imperative messages; keep
+  unrelated changes out. Every commit should build and pass tests.
+- Keep the implementation within the agreed scope in `docs/PLAN.md`. Check before taking on
+  stretch goals or changing architecture.
+- Leave the tree in a working state: format, tests, and the headless smoke test pass before
+  you consider a change done.
+- Prefer the smallest complete change that solves the task; do not add speculative
+  abstractions, dead code, or unused options.
+- Update documentation with the code: architectural decisions in `docs/ARCHITECTURE.md`,
+  benchmark methodology/results in `docs/BENCHMARKING.md`, capture workflows in
+  `docs/RENDERDOC.md`. Keep README accurate about implemented vs. planned features.
+- Follow the committed `.clang-format`, `.clang-tidy`, and `.editorconfig` (4 spaces, LF, 120
+  columns). No tabs.
+
+## Code quality
+
+- Write self-documenting code: clear names, small focused functions and modules. Comments
+  should explain **why** (constraints, invariants, non-obvious synchronization or math), never
+  restate what the code does. Do not comment obvious operations, getters, or constructors.
+- Use RAII for Vulkan handles, GPU resources, and file/OS resources. Never leak or silently
+  ignore a `VkResult`: use the project's checked helpers or explicit error handling. Fail
+  fast with a clear message on unrecoverable initialization errors.
+- Prefer standard containers, `std::span`, `std::string_view`, `std::filesystem`, and
+  `std::unique_ptr`; avoid raw `new`/`delete` and owning raw pointers. Prefer value semantics
+  and `const` correctness.
+- Booleans should default to false rather than becoming tri-state options. Don't make things
+  optional that don't need to be.
+- Keep logging purposeful: errors and important lifecycle events, no debug spam left behind.
+- Portability: avoid POSIX-only or compiler-specific constructs without `#ifdef` guards and a
+  Windows equivalent; never hardcode `/`-only path assumptions, home directories, or
+  machine-specific paths.
+
+## Vulkan & rendering rules
+
+- Stay close to the native Vulkan API: no engine-style abstraction layer hiding barriers,
+  layouts, or pipeline state. Explicit synchronization via `synchronization2`; dynamic
+  rendering instead of legacy render passes/framebuffers.
+- Passes declare resource reads/writes to the render graph; the graph owns layout transitions
+  and barriers. Do not insert ad-hoc barriers outside the graph unless documented.
+- Name Vulkan objects and tag passes/resources with debug labels (`VK_EXT_debug_utils`).
+  Validation layers must run clean — investigate every error/warning rather than suppressing.
+- Keep resource lifetimes and frame-in-flight ownership obvious; double-buffer anything
+  written by the GPU while in flight.
+- Shaders (HLSL): explicit `[[vk::binding(binding, set)]]` and `[[vk::push_constant]]`;
+  shared constants/math in `shaders/common/`; no magic binding numbers duplicated between C++
+  and HLSL. Recompile and commit updated `shaders/compiled/*.spv` with any shader change.
+- Threading: job-system tasks must not touch shared mutable state without synchronization;
+  GPU object creation stays on the main thread. Keep task graphs deterministic and testable.
+
+## Testing
+
+- Add/extend unit tests in `tests/` for pure logic: math conventions (Vulkan 0..1 depth,
+  handedness, frustum extraction), render-graph ordering/barriers, job system, CLI parsing.
+- Test behavior and contracts, not implementation internals. Prefer the cheapest layer that
+  can catch the failure; keep tests deterministic and fast.
+- When fixing a bug, extend an existing test before adding a new one. When behavior changes,
+  update or delete stale tests rather than bending them.
+- Never hide flakes with retries or relaxed assertions — fix the root cause.
+- GPU-side verification: validation layers clean + headless smoke test + non-trivial PNG
+  screenshot checks. Keep CI on lavapipe for correctness only.
+
+## Benchmarks & truthfulness
+
+- Report only measurements actually produced by the project, and always state the hardware,
+  driver, API version, resolution, scene/instance count, and settings alongside them.
+- Never present software-rendering (lavapipe/llvmpipe) results as GPU performance; label them
+  as correctness/smoke-test runs.
+- Do not fake benchmarks, skip correctness checks, or describe features that are not
+  implemented and tested. Incomplete or experimental features must be clearly marked in the
+  README and docs.
+- Benchmark toggles (`--no-gpu-cull`, `--no-depth-prepass`, `--single-threaded`, `--no-bloom`)
+  must produce honest, reproducible before/after comparisons. Record the exact command and
+  environment with each result.
+
+## Assets & licenses
+
 - Third-party assets are allowed only with a compatible license (CC0 or CC-BY with
-  attribution); record attribution under `assets/LICENSES/`. Do not add copyrighted assets.
-- Do not add a git remote or push; publication is handled separately.
+  attribution); record attribution under `assets/LICENSES/` and keep assets trimmed.
+- Do not add copyrighted assets, copied engine/tutorial code, or code of unclear provenance.
 
-## Scope summary
+## Public repository boundary
 
-- **Core:** native Vulkan 1.3 (synchronization2, dynamic rendering, explicit barriers),
-  render graph, forward+ PBR + shadow map + bloom/tonemap, glTF assets, HLSL→SPIR-V via DXC,
-  compute light culling, GPU mesh culling + indirect draws, job system + parallel command
-  recording, GPU timestamp queries + benchmark mode, RenderDoc guidance, CMake, headless
-  lavapipe CI smoke test, README and MIT LICENSE.
-- **Stretch (only after core is solid):** GPU-culling refinements, multithreaded recording
-  tuning, transient resource aliasing metric, extended scene/asset formats, optional MSAA.
-- **Non-goals:** game, editor, scripting, asset cooker, cross-API abstraction layer.
+- Everything committed here is public. Never commit personal data, credentials, private
+  paths or notes, internal hosts, employer/client details, or machine-specific setup.
+- Use generic example values (`example.com`, `example.org`) in docs, tests, and comments.
+- Docs and code must read as a standalone graphics project; no references to private
+  planning or application materials.
+
+## Never
+
+- Never bypass pre-commit hooks or skip formatting/lint checks.
+- Never commit build outputs, binaries, caches, captures, or secrets (compiled `.spv` shaders
+  are the only exception).
+- Never fabricate metrics, test output, screenshots, or feature claims.
+- Never suppress Vulkan validation errors to make a test pass.
+- Never add a git remote or push; publication is handled separately.
+- Never leave `TODO`/placeholder markers or dead code in public docs or finished features.
 
 ## Current state
 
-- Repository scaffolded with docs, license, and planning (`docs/PLAN.md`); no application code
-  yet.
+- Repository scaffolded with docs, tooling configuration (CMake presets still pending), and
+  planning (`docs/PLAN.md`); no application code yet.
 - Next: toolchain/dependency setup, CMake skeleton, then milestones in `docs/PLAN.md`.
