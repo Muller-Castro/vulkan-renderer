@@ -64,6 +64,35 @@ lights, enabled toggles, recording mode, warmup/measured frame count, GPU/CPU pe
 visible-instance count and average pass timings. `--csv <path>` writes one row per measured
 frame: `frame,cpu_ms,gpu_ms,visible_instances,total_instances,<pass>_ms...`.
 
+## Pipeline cache startup measurement
+
+Pipeline creation happens once during initialization, outside the per-frame GPU/CPU
+timestamps measured below, so `--pipeline-cache` does not change the benchmark frame tables.
+Its effect was measured separately with the renderer's `Pipelines created in X ms` log line
+(RTX 3060, NVIDIA 620.85.02, Vulkan 1.4.357, Clang Release, validation layers on):
+
+```bash
+# missing cache file (new cache created and saved at exit)
+./build/vulkan_renderer --headless --frames 3 --validation --pipeline-cache out/pc-measure/pipeline.cache
+# subsequent run with the saved file present
+./build/vulkan_renderer --headless --frames 3 --validation --pipeline-cache out/pc-measure/pipeline.cache
+```
+
+| Pipeline cache state | Pipeline creation (3 runs) |
+|---|---|
+| Missing/empty cache file (NVIDIA driver shader caches already warm) | 13.73 / 12.31 / 13.25 ms |
+| Saved cache loaded (137,060-byte payload; 137,116-byte file) | 2.98 / 2.79 / 2.35 ms |
+
+The very first launch, before any cache existed (including the driver's own shader caches
+being cold), reported 39.90 ms; later missing-cache runs were ~12–14 ms because the driver had
+already cached compiled shaders. Loading the saved VkPipelineCache blob therefore cuts
+pipeline creation from ~12–14 ms to ~2.4–3.0 ms in steady state on this machine (~10–11 ms
+saved; ~80% reduction in the measured pipeline-creation phase). On lavapipe (`--headless
+--frames 1 --validation`, correctness only), `vkGetPipelineCacheData` returned only 32 bytes
+and pipeline creation was 14.62 ms with a new cache versus 13.82 ms with it loaded — no
+meaningful benefit from the persisted blob. Corrupt or wrong-device cache files are rejected
+by the wrapper's header/checksum/device checks with a warning and fall back to an empty cache.
+
 ## Results — 1280×720, RTX 3060
 
 All runs: 30 warmup + 120 measured frames, Clang Release. Times in milliseconds.

@@ -299,14 +299,15 @@ vulkan-renderer/
   submit, wait) and GPU timestamps per pass + total.
 - `BenchmarkRunner`: warmup frames, N measured frames, collects frame times; outputs console
   table (avg/min/max/p50/p95/p99, FPS) and CSV (`frame,cpu_ms,gpu_ms,<pass>...`).
-- Reports visible/total instance stats and transient memory stats.
+- Reports visible/total instance stats, transient pool stats, and VMA GPU memory totals
+  (`--stats`).
 
 ### `app/` & CLI
 
 Flags: `--headless`, `--benchmark`, `--frames N`, `--warmup N`, `--width`, `--height`,
 `--vsync`, `--device <name|index>`, `--scene <name>`, `--instances N`, `--screenshot <path>`,
-`--csv <path>`, `--renderdoc <path>`, `--validation`, `--stats`, `--no-gpu-cull`, `--no-depth-prepass`,
-`--single-threaded`, `--no-bloom`, `--help`.
+`--csv <path>`, `--renderdoc <path>`, `--pipeline-cache <path>`, `--validation`, `--stats`,
+`--no-gpu-cull`, `--no-depth-prepass`, `--single-threaded`, `--no-bloom`, `--help`.
 
 Interactive controls: orbit camera (left-drag rotate, wheel zoom, WASD pan, Q/E height,
 `R` reset, `Esc` quit). Screenshots and RenderDoc captures are triggered from the CLI.
@@ -368,7 +369,9 @@ actual outcomes and deviations from the original plan:
   culling with indirect draws, CPU-culling reference path, HDR bloom + ACES tonemap, render
   graph with topological sort/barriers/transient pool, parallel per-pass command recording via
   the job system, GPU timestamps + CPU frame timing + benchmark CSV/percentiles, RenderDoc
-  in-app capture (`--renderdoc`), CMake presets (Clang/GCC/MSVC), CI workflow, unit tests,
+  in-app capture (`--renderdoc`), optional persistent Vulkan pipeline cache
+  (`--pipeline-cache`), swapchain format/composite-alpha/present-mode fallbacks with
+  `oldSwapchain` recreation, CMake presets (Clang/GCC/MSVC), CI workflow, unit tests,
   Docker/devcontainer, benchmark matrix scripts.
 - Deviations / honest limitations: timeline semaphores are not used; the glTF loader imports
   static geometry only (procedural PBR materials are assigned by the demo scene); transient

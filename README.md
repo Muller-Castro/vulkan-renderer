@@ -40,9 +40,14 @@ RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
 - **Multithreading** — a small `JobSystem` thread pool (`parallelFor`) used for CPU culling and
   optional per-pass parallel command-buffer recording (`--single-threaded` disables both).
 - **Profiling & benchmarking** — GPU timestamp queries per pass and per frame, CPU frame time,
-  visible-instance counters, percentile summaries and per-frame CSV output; feature toggles
-  (`--no-gpu-cull`, `--no-depth-prepass`, `--no-bloom`, `--single-threaded`) for reproducible
-  before/after measurements. See [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
+  visible-instance counters, VMA GPU memory totals, percentile summaries and per-frame CSV
+  output; feature toggles (`--no-gpu-cull`, `--no-depth-prepass`, `--no-bloom`,
+  `--single-threaded`) for reproducible before/after measurements. See
+  [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
+- **Persistent pipeline cache** — optional `--pipeline-cache <path>` saves the
+  `VkPipelineCache` blob with a validated device/driver/checksum header and reloads it next
+  run; stale, corrupt or wrong-device files are ignored with a warning instead of failing
+  startup.
 - **Assets** — tiny procedural mesh generators (plane, cube, sphere), procedural PBR textures
   generated in code, and a static glTF 2.0 mesh loader (`cgltf`) used for the robot-head prop.
 - **RenderDoc integration** — optional in-app capture via `--renderdoc <path>` when launched
@@ -156,6 +161,7 @@ just smoke
 | `--no-bloom` | Skip the bloom chain |
 | `--single-threaded` | Record on one thread and disable job-system workers |
 | `--renderdoc <path>` | Trigger an in-app RenderDoc capture of the final frame |
+| `--pipeline-cache <path>` | Persist the Vulkan pipeline cache to disk between runs |
 | `--help`, `-h` | Show usage |
 
 ## Tests
@@ -165,7 +171,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 `vr_tests` covers Vulkan clip conventions and frustum/AABB/shadow-fit math, render-graph
-topological sorting and barrier generation, CLI parsing, and the job system. GPU-side
+topological sorting and barrier generation, pipeline-cache blob validation, CLI parsing, and
+the job system. GPU-side
 verification uses validation layers (clean on NVIDIA and lavapipe), the headless smoke test,
 and screenshot comparison across the GPU-cull, CPU-cull, and single-threaded paths.
 
@@ -205,7 +212,7 @@ Lavapipe runs are correctness/smoke tests only and are not reported as GPU perfo
 
 ```
 src/app/        Application loop, window/input, CLI entry
-src/core/       VulkanContext, Swapchain, GpuAllocator (VMA), pipelines, descriptors, debug utils
+src/core/       VulkanContext, Swapchain, GpuAllocator (VMA), pipelines, pipeline cache, debug utils
 src/gfx/        RenderGraph, TransientPool, GpuTimer, synchronization helpers
 src/renderer/   Renderer, FrameSlot resources, pipelines, all passes
 src/scene/      Procedural meshes/textures, glTF loader, demo scene
@@ -214,7 +221,7 @@ src/jobs/       JobSystem thread pool / parallelFor
 src/profiling/  BenchmarkRunner (percentiles, CSV)
 src/util/       Logging, CLI parsing, file/PNG IO, RenderDoc capture helper
 shaders/        HLSL sources + common headers; shaders/compiled/ has committed SPIR-V
-tests/          Unit tests (math, render graph, CLI, job system)
+tests/          Unit tests (math, render graph, pipeline cache, CLI, job system)
 assets/         Robot-head glTF asset + LICENSE attribution
 docs/           PLAN, ARCHITECTURE, BENCHMARKING, RENDERDOC, screenshots
 scripts/        Benchmark matrix helpers (.sh/.ps1)

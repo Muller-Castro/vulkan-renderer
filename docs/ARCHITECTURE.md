@@ -40,16 +40,26 @@ layout/sets and frame-slot resources.
   Wayland surface extensions), the wrapper reinitializes GLFW with X11/XWayland and logs the
   fallback; if GLFW still cannot report surface extensions, it falls back to the current
   platform's surface extension names.
-- **`Swapchain`** — format selection preferring sRGB, FIFO when vsync is on (or immediate/
-  mailbox when off), per-swapchain-image render-finished semaphores, and out-of-date recovery.
+- **`Swapchain`** — sRGB format selection (handles the single-`UNDEFINED` surface case and
+  warns if no sRGB format exists), FIFO when vsync is on (or immediate/mailbox when off, with
+  FIFO fallback), composite-alpha fallback, per-swapchain-image render-finished semaphores,
+  out-of-date recovery, and recreation that passes the retired swapchain as `oldSwapchain`
+  after draining the device. Minimized windows skip rendering until a valid size returns.
 - **`GpuAllocator`** — VMA wrapper with named `Buffer`/`Image` structs, staging uploads,
   mip-chain generation via `vkCmdBlitImage2`, an immediate-submit helper used at load time,
-  and host flush/invalidate helpers for mapped buffers.
+  host flush/invalidate helpers for mapped buffers, and allocation/block memory totals from
+  `vmaCalculateStatistics` (printed by `--stats`).
 - **Pipelines** — `src/core/pipeline.*` builds graphics/compute pipelines against
   `VkPipelineRenderingCreateInfo` (dynamic rendering, no legacy render passes or framebuffers)
   with dynamic viewport/scissor, optional additive blending, depth bias (for the shadow pass),
   and explicit vertex layouts. Descriptor set layouts and pipeline layouts are created with
   plain Vulkan structs.
+- **`PipelineCache`** — optional persistent `VkPipelineCache` (`--pipeline-cache <path>`). The
+  saved blob is wrapped in a fixed-layout header (magic, format version, vendor/device/driver
+  IDs, `pipelineCacheUUID`, payload size and FNV-1a checksum). On load, any header, size,
+  checksum or device mismatch is warned about and ignored so startup falls back to an empty
+  cache; on shutdown the updated driver blob is serialized and written back. Without the flag
+  the pipeline helpers pass `VK_NULL_HANDLE` as before.
 - **`DebugUtils`** — guards `VK_EXT_debug_utils` object names and command-buffer labels; all
   calls are no-ops when the extension is unavailable.
 
@@ -220,6 +230,11 @@ recording is faster in the measured scenes.
 - **BenchmarkRunner** collects measured frames after warmup, computes avg/min/max/p50/p95/p99
   for GPU and CPU frame times, averages pass timings, reports visible-instance counts, prints
   a summary with GPU/driver/API/resolution/settings, and writes a per-frame CSV.
+- **Startup/pipeline cache timing** — the renderer logs the pipeline creation time and the
+  pipeline cache load/save result, which makes the effect of `--pipeline-cache` measurable
+  (see `docs/BENCHMARKING.md`). `--stats` additionally prints VMA allocated/reserved GPU memory.
+- **Device diagnostics** — missing required device features are reported by name when a
+  physical device is skipped, instead of a generic failure line.
 
 ## Design trade-offs and known limitations
 
