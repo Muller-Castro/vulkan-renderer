@@ -88,6 +88,12 @@ int Application::run() {
                     continue;
                 }
             }
+            uint32_t currentWidth = 0;
+            uint32_t currentHeight = 0;
+            window_.framebufferSize(currentWidth, currentHeight);
+            if (currentWidth == 0 || currentHeight == 0) {
+                continue; // minimized
+            }
         }
 
         const auto now = std::chrono::steady_clock::now();
