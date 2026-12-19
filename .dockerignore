@@ -1,4 +1,5 @@
-# Never send local/private or build artifacts into the image build context
+# Never send documentation, build artifacts or local files into the image build context
+docs/
 
 # Build artifacts
 build/
