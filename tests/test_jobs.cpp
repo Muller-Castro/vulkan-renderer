@@ -35,3 +35,12 @@ TEST_CASE(job_system_handles_inline_and_edge_cases) {
     jobs.parallelFor(5, 16, [&](uint32_t) { smallCount.fetch_add(1); });
     CHECK(smallCount.load() == 5);
 }
+
+TEST_CASE(job_system_repeated_calls_complete_cleanly) {
+    JobSystem jobs(4);
+    std::atomic<uint32_t> total{ 0 };
+    for (uint32_t iteration = 0; iteration < 1000; ++iteration) {
+        jobs.parallelFor(64, 1, [&](uint32_t) { total.fetch_add(1, std::memory_order_relaxed); });
+    }
+    CHECK(total.load() == 64000);
+}

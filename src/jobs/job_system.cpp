@@ -3,6 +3,19 @@
 #include <algorithm>
 #include <memory>
 
+namespace {
+
+// Shared by the calling thread and worker tasks so the completion condition variable cannot
+// be destroyed while a worker is still notifying it after the caller has already returned.
+struct ParallelForState {
+    std::atomic<uint32_t> nextChunk{ 0 };
+    std::atomic<uint32_t> remaining{ 0 };
+    std::mutex mutex;
+    std::condition_variable condition;
+};
+
+} // namespace
+
 JobSystem::JobSystem(uint32_t workerCount) {
     workers_.reserve(workerCount);
     for (uint32_t i = 0; i < workerCount; ++i) {
@@ -53,15 +66,13 @@ void JobSystem::parallelFor(uint32_t count, uint32_t grain, const std::function<
 
     const uint32_t chunkSize = std::max(grain, (count + workerCount * 4 - 1) / (workerCount * 4));
     const uint32_t chunkCount = (count + chunkSize - 1) / chunkSize;
-    auto nextChunk = std::make_shared<std::atomic<uint32_t>>(0);
-    std::atomic<uint32_t> remainingStages{ workerCount };
-    std::mutex doneMutex;
-    std::condition_variable doneCondition;
+    const auto state = std::make_shared<ParallelForState>();
+    state->remaining.store(workerCount, std::memory_order_relaxed);
 
     for (uint32_t worker = 0; worker < workerCount; ++worker) {
-        std::function<void()> task = [&, nextChunk]() {
+        std::function<void()> task = [&, state]() {
             while (true) {
-                const uint32_t chunk = nextChunk->fetch_add(1, std::memory_order_relaxed);
+                const uint32_t chunk = state->nextChunk.fetch_add(1, std::memory_order_relaxed);
                 if (chunk >= chunkCount) {
                     break;
                 }
@@ -71,9 +82,9 @@ void JobSystem::parallelFor(uint32_t count, uint32_t grain, const std::function<
                     fn(i);
                 }
             }
-            if (remainingStages.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-                std::lock_guard<std::mutex> lock(doneMutex);
-                doneCondition.notify_one();
+            if (state->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->condition.notify_one();
             }
         };
         {
@@ -85,7 +96,7 @@ void JobSystem::parallelFor(uint32_t count, uint32_t grain, const std::function<
 
     // The calling thread participates in the work as well.
     while (true) {
-        const uint32_t chunk = nextChunk->fetch_add(1, std::memory_order_relaxed);
+        const uint32_t chunk = state->nextChunk.fetch_add(1, std::memory_order_relaxed);
         if (chunk >= chunkCount) {
             break;
         }
@@ -96,6 +107,6 @@ void JobSystem::parallelFor(uint32_t count, uint32_t grain, const std::function<
         }
     }
 
-    std::unique_lock<std::mutex> lock(doneMutex);
-    doneCondition.wait(lock, [&]() { return remainingStages.load(std::memory_order_acquire) == 0; });
+    std::unique_lock<std::mutex> lock(state->mutex);
+    state->condition.wait(lock, [&]() { return state->remaining.load(std::memory_order_acquire) == 0; });
 }
