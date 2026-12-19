@@ -84,10 +84,32 @@ std::vector<const char*> Window::requiredInstanceExtensions() const {
     }
     uint32_t count = 0;
     const char** extensions = glfwGetRequiredInstanceExtensions(&count);
-    if (extensions == nullptr) {
+    if (extensions != nullptr && count > 0) {
+        result.assign(extensions, extensions + count);
+        return result;
+    }
+
+    // Some capture layers (e.g. RenderDoc's implicit Vulkan layer) hide surface extensions
+    // from GLFW's pre-instance enumeration. Fall back to the current platform's surface extension.
+    const char* surfaceExtension = nullptr;
+    const int platform = glfwGetPlatform();
+    if (platform == GLFW_PLATFORM_WAYLAND) {
+        surfaceExtension = "VK_KHR_wayland_surface";
+    } else if (platform == GLFW_PLATFORM_X11) {
+        surfaceExtension = "VK_KHR_xlib_surface";
+    }
+#ifdef _WIN32
+    else if (platform == GLFW_PLATFORM_WIN32) {
+        surfaceExtension = "VK_KHR_win32_surface";
+    }
+#endif
+    if (surfaceExtension == nullptr) {
         util::fatal("GLFW could not determine required Vulkan surface extensions");
     }
-    result.assign(extensions, extensions + count);
+    util::warn("GLFW Vulkan surface extension query returned nothing; falling back to {} + {}",
+            VK_KHR_SURFACE_EXTENSION_NAME, surfaceExtension);
+    result.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+    result.push_back(surfaceExtension);
     return result;
 }
 
