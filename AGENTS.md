@@ -36,9 +36,10 @@ Install the toolchain per your distribution/OS (C++20 compiler, CMake, Ninja, Vu
 headers/loader, optional validation layers and DXC, GLFW build dependencies). Then:
 
 ```bash
-# Configure / build (preset names to be finalized with CMakePresets.json)
+# Configure / build (Linux presets use Clang; linux-gcc-release for GCC parity)
 cmake --preset linux-debug
 cmake --build --preset linux-debug
+cmake --preset linux-release && cmake --build --preset linux-release
 
 # Tests
 ctest --test-dir build --output-on-failure
@@ -191,6 +192,11 @@ docs/             PLAN.md, ARCHITECTURE.md, BENCHMARKING.md, RENDERDOC.md, image
 
 ## Current state
 
-- Repository scaffolded with docs, tooling configuration (CMake presets still pending), and
-  planning (`docs/PLAN.md`); no application code yet.
-- Next: toolchain/dependency setup, CMake skeleton, then milestones in `docs/PLAN.md`.
+- Core renderer implemented: render graph, forward+ PBR, shadow map, GPU culling/indirect
+  draws, bloom/tonemap, windowed + headless modes, benchmark mode, profiling, tests, CI,
+  Docker/devcontainer, and documentation (`docs/ARCHITECTURE.md`, `docs/BENCHMARKING.md`,
+  `docs/RENDERDOC.md`, `README.md`).
+- Verification loop: `ctest --test-dir build --output-on-failure`, the headless smoke test
+  (NVIDIA and lavapipe), validation layers clean, and `pre-commit run --all-files`.
+- Known limitations and measured trade-offs are listed in `README.md` and
+  `docs/BENCHMARKING.md`; keep those documents accurate when changing behaviour.

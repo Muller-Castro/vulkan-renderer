@@ -1,34 +1,253 @@
 # vulkan-renderer
 
-A from-scratch **C++20 / Vulkan 1.3** real-time renderer: render graph with automatic
-synchronization, forward+ PBR lighting, shadow mapping, HDR post-processing, compute-driven
-culling, multithreaded command recording, and built-in CPU/GPU profiling with a benchmark
-mode.
+A from-scratch **C++20 / Vulkan 1.3** real-time renderer: a render graph with automatic
+synchronization, forward+ PBR lighting, shadow mapping, HDR bloom and tone mapping, compute
+mesh culling with indirect draws, tiled compute light culling, multithreaded command recording,
+and built-in CPU/GPU profiling with a benchmark mode.
 
-> **Status:** under active development. The full development plan, architecture, milestones,
-> and CLI design live in [`docs/PLAN.md`](docs/PLAN.md).
+![vulkan-renderer screenshot](docs/images/screenshot-1280x720.png)
 
-## Platforms
+*Demo scene — 553 instances (512 glTF robot heads, pillars, spheres, procedural ground),
+32 point lights, one shadowed directional light, 1280×720. Rendered on an NVIDIA GeForce
+RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
 
-- **Linux (primary)** and **Windows** native builds.
-- Requires a Vulkan 1.3-capable GPU and driver. A software Vulkan driver (Mesa lavapipe) can
-  be used for headless correctness/smoke tests.
+## Features
 
-## Docker and dev containers
+- **Native Vulkan 1.3** — dynamic rendering, `synchronization2` barriers, explicit layouts and
+  memory management (VMA), volk dynamic loading (no Vulkan SDK needed to run on Windows),
+  validation layers and debug-utils object/pass labels.
+- **Render graph** (`src/gfx/render_graph.*`) — passes declare image/buffer reads and writes
+  with usage, stage and access; the graph performs dependency inference and topological
+  sorting, inserts `VkImageMemoryBarrier2` / `VkBufferMemoryBarrier2` transitions
+  automatically, and records `vkCmdBeginRendering` scopes. Transient images (HDR target, depth
+  buffer, bloom chain) come from a per-frame-slot pool. Graph compile/sort/barrier logic is
+  unit tested without a GPU.
+- **Forward+ PBR rendering** — metallic-roughness Cook-Torrance GGX BRDF, normal mapping via
+  screen-space tangent frames, 2048² directional shadow map with 3×3 PCF, and 16×16-pixel
+  tile-based light culling performed in a compute shader.
+- **GPU-driven mesh culling** — a compute shader frustum-tests per-instance bounding spheres,
+  compacts visible instances per mesh, writes `VkDrawIndexedIndirectCommand`s, and the
+  geometry passes issue a single `vkCmdDrawIndexedIndirect` call per pass (depth pre-pass and
+  forward pass share the culled list; the shadow pass draws the full instance set directly).
+  A CPU reference culling path (`--no-gpu-cull`) preserves the same draw path for comparison.
+- **HDR post-processing** — RGBA16F HDR target, 5-level bloom downsample/upsample chain with
+  threshold prefilter, ACES tone mapping and exposure, output to an sRGB swapchain or an
+  offscreen sRGB target for headless mode.
+- **Windowed and headless modes** — GLFW window + swapchain on Linux (Wayland/X11) and
+  Windows, or `--headless` offscreen rendering with PNG screenshot and no display server
+  (works with Mesa lavapipe for CI).
+- **Multithreading** — a small `JobSystem` thread pool (`parallelFor`) used for CPU culling and
+  optional per-pass parallel command-buffer recording (`--single-threaded` disables both).
+- **Profiling & benchmarking** — GPU timestamp queries per pass and per frame, CPU frame time,
+  visible-instance counters, percentile summaries and per-frame CSV output; feature toggles
+  (`--no-gpu-cull`, `--no-depth-prepass`, `--no-bloom`, `--single-threaded`) for reproducible
+  before/after measurements. See [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
+- **Assets** — tiny procedural mesh generators (plane, cube, sphere), procedural PBR textures
+  generated in code, and a static glTF 2.0 mesh loader (`cgltf`) used for the robot-head prop.
+- **RenderDoc integration** — optional in-app capture via `--renderdoc <path>` when launched
+  under RenderDoc; see [`docs/RENDERDOC.md`](docs/RENDERDOC.md).
+- **Build & tooling** — CMake presets (Clang Linux debug/release, GCC release parity, MSVC
+  Windows), warnings-as-errors, DXC HLSL→SPIR-V rebuild target (committed SPIR-V is the
+  default runtime source), CTest unit tests, pre-commit hooks (clang-format, shellcheck, ruff,
+  codespell, hygiene), GitHub Actions CI, Dockerfile and dev container.
 
-The `Dockerfile` and `.devcontainer/` setup provide a reproducible **build, test, and
-headless-render** environment (also used by CI). They are not the primary way to run the
-interactive renderer:
+## Requirements
 
-- Run the **windowed renderer natively** on Linux or Windows with a real GPU.
-- Inside a container, use `--headless` for screenshots, benchmarks, and smoke tests. Lavapipe
-  works everywhere (software rendering — correctness only); on Linux hosts a GPU can be
-  passed through with `--device /dev/dri` (plus `nvidia-container-toolkit` for NVIDIA).
-- Windowed output inside Docker or Dev Containers requires forwarding an X11/Wayland display
-  socket and GPU device and is not a supported workflow. Docker Desktop on Windows/macOS does
-  not provide Vulkan GPU passthrough.
-- The dev container is intended for editing, building, debugging, unit tests, and headless
-  runs.
+- **Linux** (primary) or **Windows**.
+- A Vulkan 1.3-capable GPU and driver supporting `synchronization2`, dynamic rendering,
+  `multiDrawIndirect` and shader-sampled-image arrays. A software Vulkan driver (Mesa lavapipe)
+  works for headless correctness/smoke tests — never for GPU performance numbers.
+- **Linux build:** Clang (presets) or GCC (parity preset), CMake ≥ 3.24, Ninja, Vulkan
+  headers/loader, and GLFW's X11/Wayland build dependencies (GLFW 3.4 is fetched by CMake if
+  no system 3.4 package is found). Optional: Vulkan validation layers, DXC for shader
+  rebuilds, RenderDoc.
+- **Windows build:** Visual Studio 2022 (MSVC) and CMake ≥ 3.24. Running needs only a Vulkan
+  driver — volk loads `vulkan-1.dll` dynamically.
+
+### Linux packages (Fedora example)
+
+```bash
+sudo dnf install clang cmake ninja-build pkgconf-pkg-config \
+    vulkan-headers vulkan-loader vulkan-loader-devel vulkan-validation-layers \
+    wayland-devel wayland-protocols-devel libxkbcommon-devel \
+    libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXxf86vm-devel
+```
+
+On Ubuntu/Debian: `clang cmake ninja-build pkg-config libvulkan-dev vulkan-validationlayers
+mesa-vulkan-drivers libwayland-dev wayland-protocols libxkbcommon-dev libx11-dev
+libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxxf86vm-dev`.
+
+## Build
+
+```bash
+# Linux debug (Clang)
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+
+# Linux release (Clang)
+cmake --preset linux-release
+cmake --build --preset linux-release
+
+# GCC release parity build (separate build-gcc directory)
+cmake --preset linux-gcc-release
+cmake --build --preset linux-gcc-release
+
+# Windows (Visual Studio 2022, x64)
+cmake --preset windows-msvc
+cmake --build --preset windows-release
+```
+
+The executable is written to `build/vulkan_renderer` (`build/Release/vulkan_renderer.exe` on
+Windows multi-config builds); shaders and assets are copied next to it automatically.
+
+### Rebuilding shaders (optional)
+
+Committed SPIR-V in `shaders/compiled/` is the default runtime source, so DXC is not required
+to build or run. With `dxc` on `PATH` (or in `%VULKAN_SDK%/Bin` on Windows), recompile HLSL
+sources with:
+
+```bash
+cmake --build build --target shaders
+```
+
+## Run
+
+```bash
+# Interactive window (orbit camera: left-drag rotate, wheel zoom, WASD pan, Q/E height, R reset, Esc quit)
+./build/vulkan_renderer
+
+# Headless render to PNG (no display server required)
+./build/vulkan_renderer --headless --frames 3 --screenshot out.png
+
+# Software Vulkan (lavapipe) smoke test — correctness only, not a GPU performance result
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+    ./build/vulkan_renderer --headless --frames 2 --screenshot smoke.png --validation
+
+# Benchmark (headless; writes console summary and optional CSV)
+./build/vulkan_renderer --benchmark --frames 120 --warmup 30 --csv out/frames.csv
+
+# Capture a frame with RenderDoc (launch under RenderDoc; see docs/RENDERDOC.md)
+renderdoccmd capture -d "$(pwd)" -w ./build/vulkan_renderer --headless --frames 3 --renderdoc out/captures/demo
+
+# Helper shortcuts (requires `just`): build, test, run, screenshot, smoke, bench, lint
+just smoke
+```
+
+### CLI flags
+
+| Flag | Description |
+|---|---|
+| `--headless` | Render offscreen without a window or surface |
+| `--screenshot <path>` | Write a PNG screenshot (captured on the final rendered frame) |
+| `--frames <n>` | Number of frames to render (headless default 3; benchmark default 300) |
+| `--width <n>`, `--height <n>` | Render resolution (default 1280×720) |
+| `--benchmark` | Headless benchmark mode with warmup and percentile summary |
+| `--warmup <n>` | Benchmark warmup frames (default 30) |
+| `--csv <path>` | Write per-frame benchmark CSV |
+| `--stats` | Print per-frame CPU/GPU timing and visible-instance stats |
+| `--vsync <on\|off>`, `--no-vsync` | Windowed present mode (default on = FIFO) |
+| `--device <name\|index>` | Select a Vulkan physical device by name substring or index |
+| `--scene <name>` | Scene preset (currently `demo`) |
+| `--instances <n>` | Override the number of scattered robot-head instances |
+| `--validation` | Enable Vulkan validation layers (also default in debug builds when available) |
+| `--no-gpu-cull` | CPU frustum culling instead of the compute mesh-culling path |
+| `--no-depth-prepass` | Skip the depth pre-pass (forward pass writes depth instead) |
+| `--no-bloom` | Skip the bloom chain |
+| `--single-threaded` | Record on one thread and disable job-system workers |
+| `--renderdoc <path>` | Trigger an in-app RenderDoc capture of the final frame |
+| `--help`, `-h` | Show usage |
+
+## Tests
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+`vr_tests` covers Vulkan clip conventions and frustum/AABB/shadow-fit math, render-graph
+topological sorting and barrier generation, CLI parsing, and the job system. GPU-side
+verification uses validation layers (clean on NVIDIA and lavapipe), the headless smoke test,
+and screenshot comparison across the GPU-cull, CPU-cull, and single-threaded paths.
+
+## Performance
+
+Measured on an NVIDIA GeForce RTX 3060 (driver 620.85.02, Vulkan 1.4.357), 1280×720, Release
+build, 120 measured frames after 30 warmup frames:
+
+| Configuration | Scene instances | Visible | GPU frame avg | p95 | CPU frame avg | FPS |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline (GPU cull, depth pre-pass, bloom) | 553 | 487 | 2.544 ms | 2.889 ms | 0.133 ms | 393 |
+| `--no-depth-prepass` | 553 | 487 | 1.931 ms | 2.151 ms | 0.125 ms | 518 |
+| `--no-bloom` | 553 | 487 | 2.498 ms | 2.759 ms | 0.089 ms | 400 |
+| `--no-gpu-cull` | 553 | 487 | 2.528 ms | 2.759 ms | 0.152 ms | 396 |
+| `--single-threaded` | 553 | 487 | 2.539 ms | 2.792 ms | 0.082 ms | 394 |
+| Baseline | 4137 | 3578 | 18.250 ms | 18.570 ms | 0.248 ms | 55 |
+| `--no-gpu-cull` | 4137 | 3578 | 18.279 ms | 18.738 ms | 0.300 ms | 55 |
+| `--no-depth-prepass` | 4137 | 3578 | 12.822 ms | 13.242 ms | 0.169 ms | 78 |
+| `--no-bloom` | 4137 | 3578 | 18.038 ms | 18.407 ms | 0.163 ms | 55 |
+| `--single-threaded` | 4137 | 3578 | 18.257 ms | 18.704 ms | 0.154 ms | 55 |
+
+Full context, pass breakdowns, exact commands, and analysis (including the measured negative
+result for the depth pre-pass on these geometry-heavy scenes and for parallel recording
+overhead at this pass count) are in [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
+Lavapipe runs are correctness/smoke tests only and are not reported as GPU performance.
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — render graph, passes, barriers, threading,
+  data flow and design rationale.
+- [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md) — methodology, measured tables, analysis.
+- [`docs/RENDERDOC.md`](docs/RENDERDOC.md) — capture workflow and what to inspect.
+- [`docs/PLAN.md`](docs/PLAN.md) — development plan and scope.
+- [`AGENTS.md`](AGENTS.md) — contributor/agent conventions.
+
+## Repository layout
+
+```
+src/app/        Application loop, window/input, CLI entry
+src/core/       VulkanContext, Swapchain, GpuAllocator (VMA), pipelines, descriptors, debug utils
+src/gfx/        RenderGraph, TransientPool, GpuTimer, synchronization helpers
+src/renderer/   Renderer, FrameSlot resources, pipelines, all passes
+src/scene/      Procedural meshes/textures, glTF loader, demo scene
+src/math/       Camera, Frustum, Aabb, directional shadow fit
+src/jobs/       JobSystem thread pool / parallelFor
+src/profiling/  BenchmarkRunner (percentiles, CSV)
+src/util/       Logging, CLI parsing, file/PNG IO, RenderDoc capture helper
+shaders/        HLSL sources + common headers; shaders/compiled/ has committed SPIR-V
+tests/          Unit tests (math, render graph, CLI, job system)
+assets/         Robot-head glTF asset + LICENSE attribution
+docs/           PLAN, ARCHITECTURE, BENCHMARKING, RENDERDOC, screenshots
+scripts/        Benchmark matrix helpers (.sh/.ps1)
+```
+
+## Limitations & future work
+
+Honest status of what is **not** implemented (also see `docs/PLAN.md`):
+
+- No MSAA (single-sample rendering), no alpha blending/transparency, no material animations.
+- Single directional shadow cascade (no cascaded shadow maps; no spot-light shadows).
+- The glTF loader imports static triangle geometry (positions, normals, UVs, node transforms);
+  glTF materials/textures, skinning and animations are not imported. The demo scene assigns
+  its own procedural PBR materials, and scene layout is built in code (no scene file format
+  yet).
+- The transient pool reuses images across frames and identical-description resources, but does
+  not yet alias different formats/extents within a frame.
+- Depth pre-pass is measured slower than disabling it on the included geometry-heavy scenes;
+  it remains implemented and toggleable for benchmark comparison.
+- Parallel command-buffer recording and job-system CPU culling are implemented and measured,
+  but at this pass count/instance count their synchronization overhead exceeds the small
+  parallel gains; see `docs/BENCHMARKING.md`.
+- No engine abstraction layer, editor, scripting, audio, or asset cooker — the project stays
+  close to raw Vulkan on purpose.
+
+## Assets & licenses
+
+- `assets/models/part_head.glb` comes from the Godot Engine TPS demo, © 2018 Juan Linietsky
+  and Fernando Miguel Calabró, licensed under CC-BY 3.0. Full attribution and license copy are
+  in [`assets/LICENSES/`](assets/LICENSES/).
+- Vendored third-party libraries (volk, VMA, cgltf, GLM, stb, RenderDoc app header) and their
+  licenses are documented in [`third_party/README.md`](third_party/README.md). GLFW is fetched
+  at configure time (zlib/libpng license).
+- All other code, shaders, procedural textures and geometry in this repository are original.
 
 ## License
 

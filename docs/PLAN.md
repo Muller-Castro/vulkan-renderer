@@ -41,7 +41,7 @@ primary way to run windowed mode:
 ### Core (must ship)
 
 - **Vulkan 1.3 foundation:** instance/device/queues, validation layers (optional), dynamic
-  rendering, synchronization2, timeline semaphores, explicit memory management via VMA.
+  rendering, synchronization2 barriers, explicit memory management via VMA.
 - **Window + swapchain** through GLFW (`GLFW_NO_API`), with a **headless/offscreen mode** that
   renders to an offscreen target and writes a PNG screenshot (used by CI and `--screenshot`).
 - **Render graph:** passes declare reads/writes with usage and layout; dependency inference and
@@ -59,9 +59,9 @@ primary way to run windowed mode:
 - **Camera & 3D math:** GLM for primitives; own math module for camera projection (Vulkan clip
   conventions), frustum extraction and AABB intersection, directional shadow-fit matrix, and
   orbit/fly camera controller, with unit tests.
-- **Scene & assets:** glTF 2.0 loader (cgltf) with PBR materials/textures, procedural primitives
-  for ground/backdrop, demo scene with configurable instance counts, JSON-free scene builder in
-  code for reliability. Third-party assets only with compatible licenses and attribution
+- **Scene & assets:** glTF 2.0 static mesh loader (cgltf) for geometry, procedural PBR
+  textures and primitives generated in code, demo scene with configurable instance counts
+  built in code for reliability. Third-party assets only with compatible licenses and attribution
   (CC0 or CC-BY with attribution page).
 - **Shaders:** HLSL compiled to SPIR-V with DXC (Vulkan bindings declared explicitly). Compiled
   SPIR-V is committed under `shaders/compiled/` so running the renderer requires no shader
@@ -230,7 +230,7 @@ vulkan-renderer/
 
 - `VulkanContext`: volk init, instance creation, optional validation/debug-utils, physical
   device selection (prefer discrete GPU; CLI override by name substring or index), logical
-  device with enabled features (synchronization2, dynamic rendering, timeline semaphores,
+  device with enabled features (synchronization2, dynamic rendering, `multiDrawIndirect`,
   `shaderSampledImageArrayDynamicIndexing`, sampler anisotropy), graphics/compute queue.
 - `Window`: GLFW wrapper (`GLFW_NO_API`), surface creation for Wayland/X11/Windows, resize
   callbacks, mode switch for headless (no window/surface). Interactive camera input.
@@ -305,11 +305,11 @@ vulkan-renderer/
 
 Flags: `--headless`, `--benchmark`, `--frames N`, `--warmup N`, `--width`, `--height`,
 `--vsync`, `--device <name|index>`, `--scene <name>`, `--instances N`, `--screenshot <path>`,
-`--csv <path>`, `--validation`, `--stats`, `--no-gpu-cull`, `--no-depth-prepass`,
+`--csv <path>`, `--renderdoc <path>`, `--validation`, `--stats`, `--no-gpu-cull`, `--no-depth-prepass`,
 `--single-threaded`, `--no-bloom`, `--help`.
 
-Interactive controls: orbit/fly camera (WASD/QE, mouse drag, scroll), `P` pause animation,
-`F12` screenshot, `Esc` quit.
+Interactive controls: orbit camera (left-drag rotate, wheel zoom, WASD pan, Q/E height,
+`R` reset, `Esc` quit). Screenshots and RenderDoc captures are triggered from the CLI.
 
 ---
 
@@ -357,6 +357,26 @@ frame is fence-synchronized for timestamp readback.
   (warnings-as-errors) and runs unit tests.
 
 ---
+
+## Implementation status
+
+All core milestones below were implemented and verified (unit tests, validation layers clean on
+NVIDIA and lavapipe, windowed and headless screenshots, benchmarks on the RTX 3060). Notable
+actual outcomes and deviations from the original plan:
+
+- Implemented: forward+ PBR with tiled compute light culling, 2048² PCF shadow map, GPU mesh
+  culling with indirect draws, CPU-culling reference path, HDR bloom + ACES tonemap, render
+  graph with topological sort/barriers/transient pool, parallel per-pass command recording via
+  the job system, GPU timestamps + CPU frame timing + benchmark CSV/percentiles, RenderDoc
+  in-app capture (`--renderdoc`), CMake presets (Clang/GCC/MSVC), CI workflow, unit tests,
+  Docker/devcontainer, benchmark matrix scripts.
+- Deviations / honest limitations: timeline semaphores are not used; the glTF loader imports
+  static geometry only (procedural PBR materials are assigned by the demo scene); transient
+  images are reused across frames by exact descriptor but not aliased across formats/extents;
+  no MSAA; the depth pre-pass was measured slower than disabling it on the included
+  geometry-heavy scenes; parallel command recording and job-system CPU culling were measured
+  slower than their single-threaded equivalents at this pass count/instance count. Details and
+  measured numbers are in `docs/ARCHITECTURE.md` and `docs/BENCHMARKING.md`.
 
 ## Milestones
 
