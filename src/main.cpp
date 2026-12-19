@@ -1,9 +1,9 @@
+#include "app/application.hpp"
 #include "util/cli.hpp"
 #include "util/log.hpp"
 
 #include <cstdio>
 #include <string>
-#include <string_view>
 
 int main(int argc, char** argv) {
     CliOptions options;
@@ -20,6 +20,7 @@ int main(int argc, char** argv) {
         std::fputs(cliUsage().c_str(), stderr);
         return 2;
     }
-    util::info("vulkan-renderer: renderer backend not linked yet");
-    return 0;
+
+    Application app(options);
+    return app.run();
 }
