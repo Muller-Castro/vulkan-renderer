@@ -60,6 +60,8 @@ public:
     void uploadImage(Image& image, const void* data, VkDeviceSize dataSize);
 
     void submitImmediate(const std::function<void(VkCommandBuffer)>& record);
+    void flushBuffer(const Buffer& buffer) const;
+    void invalidateBuffer(const Buffer& buffer) const;
 
 private:
     void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,

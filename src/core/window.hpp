@@ -45,9 +45,11 @@ public:
 
     bool wasResized() const { return resized_; }
     void clearResized() { resized_ = false; }
+    double consumeScrollOffset();
 
 private:
     static void framebufferSizeCallback(GLFWwindow* window, int width, int height);
+    static void scrollCallback(GLFWwindow* window, double xOffset, double yOffset);
 
     bool headless_ = true;
     bool glfwInitialized_ = false;
@@ -57,4 +59,5 @@ private:
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     bool resized_ = false;
+    double scrollOffset_ = 0.0;
 };

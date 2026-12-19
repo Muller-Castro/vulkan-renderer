@@ -315,6 +315,7 @@ void VulkanContext::createDevice() {
     queryDeviceFeatures(bestDevice, supported);
     enabled.features2.features.samplerAnisotropy = supported.features2.features.samplerAnisotropy;
     enabled.features2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    enabled.features2.features.multiDrawIndirect = VK_TRUE;
     enabled.features12.timelineSemaphore = VK_TRUE;
     enabled.features13.synchronization2 = VK_TRUE;
     enabled.features13.dynamicRendering = VK_TRUE;

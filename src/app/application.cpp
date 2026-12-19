@@ -1,77 +1,14 @@
 #include "app/application.hpp"
 
+#include "jobs/job_system.hpp"
+#include "scene/scene.hpp"
 #include "util/log.hpp"
 #include "util/platform.hpp"
 #include "util/vk_check.hpp"
 
 #include <algorithm>
-#include <cstring>
-
-namespace {
-
-void cmdImageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout oldLayout,
-        VkImageLayout newLayout, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
-        VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
-    VkImageMemoryBarrier2 barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-    barrier.srcStageMask = srcStage;
-    barrier.srcAccessMask = srcAccess;
-    barrier.dstStageMask = dstStage;
-    barrier.dstAccessMask = dstAccess;
-    barrier.oldLayout = oldLayout;
-    barrier.newLayout = newLayout;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image;
-    barrier.subresourceRange.aspectMask = aspect;
-    barrier.subresourceRange.baseMipLevel = 0;
-    barrier.subresourceRange.levelCount = 1;
-    barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount = 1;
-
-    VkDependencyInfo dependency{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-    dependency.imageMemoryBarrierCount = 1;
-    dependency.pImageMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(cmd, &dependency);
-}
-
-void cmdBeginColorClear(VkCommandBuffer cmd, VkImageView view, VkExtent2D extent, VkClearColorValue clearColor) {
-    VkRenderingAttachmentInfo colorAttachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-    colorAttachment.imageView = view;
-    colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    colorAttachment.clearValue.color = clearColor;
-
-    VkRenderingInfo renderingInfo{ VK_STRUCTURE_TYPE_RENDERING_INFO };
-    renderingInfo.renderArea = { { 0, 0 }, extent };
-    renderingInfo.layerCount = 1;
-    renderingInfo.colorAttachmentCount = 1;
-    renderingInfo.pColorAttachments = &colorAttachment;
-
-    vkCmdBeginRendering(cmd, &renderingInfo);
-}
-
-void cmdCopyImageToBuffer(VkCommandBuffer cmd, VkImage image, VkExtent2D extent, VkBuffer buffer) {
-    VkBufferImageCopy2 region{ VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2 };
-    region.bufferOffset = 0;
-    region.bufferRowLength = 0;
-    region.bufferImageHeight = 0;
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.mipLevel = 0;
-    region.imageSubresource.baseArrayLayer = 0;
-    region.imageSubresource.layerCount = 1;
-    region.imageExtent = { extent.width, extent.height, 1 };
-
-    VkCopyImageToBufferInfo2 copyInfo{ VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2 };
-    copyInfo.srcImage = image;
-    copyInfo.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    copyInfo.dstBuffer = buffer;
-    copyInfo.regionCount = 1;
-    copyInfo.pRegions = &region;
-    vkCmdCopyImageToBuffer2(cmd, &copyInfo);
-}
-
-} // namespace
+#include <chrono>
+#include <cmath>
 
 Application::Application(CliOptions options) : options_(std::move(options)) {}
 
@@ -84,8 +21,11 @@ int Application::run() {
 
     const uint32_t totalFrames = options_.frames != 0 ? options_.frames : (options_.headless ? 3U : 0U);
     const uint32_t captureFrame = totalFrames > 0 ? totalFrames - 1 : 1U;
+    const auto startTime = std::chrono::steady_clock::now();
+    auto lastFrameTime = startTime;
 
-    for (uint32_t frame = 0; totalFrames == 0 || frame < totalFrames; ++frame) {
+    uint32_t frame = 0;
+    while (totalFrames == 0 || frame < totalFrames) {
         if (!options_.headless) {
             window_.pollEvents();
             if (!window_.isOpen()) {
@@ -105,12 +45,37 @@ int Application::run() {
                 }
             }
         }
-        const bool capture = !options_.screenshot.empty() && frame == captureFrame;
-        if (options_.headless) {
-            renderHeadlessFrame(frame, totalFrames, capture);
-        } else {
-            renderWindowedFrame(frame, totalFrames, capture);
+
+        const auto now = std::chrono::steady_clock::now();
+        const float deltaSeconds = std::chrono::duration<float>(now - lastFrameTime).count();
+        lastFrameTime = now;
+        const float timeSeconds = std::chrono::duration<float>(now - startTime).count();
+
+        if (!options_.headless) {
+            updateInteractiveCamera(deltaSeconds);
         }
+
+        const bool capture = !options_.screenshot.empty() && frame == captureFrame;
+        const bool rendered =
+                renderer_->renderFrame(camera_, timeSeconds, capture, capture ? options_.screenshot : std::string());
+        if (!rendered) {
+            if (!options_.headless) {
+                swapchain_.recreate();
+            }
+            continue;
+        }
+
+        if (options_.stats || options_.benchmark) {
+            const Renderer::Stats& stats = renderer_->stats();
+            util::info("frame {}: gpu {:.3f} ms, cpu {:.3f} ms, visible {}/{}", frame, stats.gpuTotalMs,
+                    stats.cpuRecordMs, stats.visibleInstances, stats.totalInstances);
+            if (options_.stats) {
+                for (const Renderer::PassTiming& timing : stats.passTimings) {
+                    util::info("    {:<18} {:7.3f} ms", timing.name, timing.milliseconds);
+                }
+            }
+        }
+        ++frame;
     }
 
     shutdown();
@@ -139,184 +104,113 @@ void Application::init() {
     context_.createDevice();
 
     allocator_.init(context_);
-    createCommandResources();
 
-    readbackBuffer_ = allocator_.createBuffer(static_cast<VkDeviceSize>(options_.width) * options_.height * 4,
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO, VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
-            true);
-
-    if (options_.headless) {
-        VkExtent2D extent{ options_.width, options_.height };
-        offscreenTarget_ = allocator_.createImage(VK_FORMAT_R8G8B8A8_SRGB, extent,
-                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
-        context_.debug().setObjectName(
-                VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(offscreenTarget_.handle), "offscreen color target");
-        useSwapchain_ = false;
-        util::info("Headless offscreen target: {}x{} (sRGB RGBA8)", options_.width, options_.height);
-    } else {
+    if (!options_.headless) {
         swapchain_.init(context_, window_, options_.vsync);
-        useSwapchain_ = true;
     }
+
+    SceneBuildOptions sceneOptions;
+    sceneOptions.instancesOverride = options_.instances;
+    Scene scene = buildDemoScene(sceneOptions);
+    camera_ = scene.camera;
+    initialCamera_ = camera_;
+    resetOrbitFromCamera();
+
+    Renderer::Config rendererConfig;
+    rendererConfig.context = &context_;
+    rendererConfig.allocator = &allocator_;
+    rendererConfig.swapchain = options_.headless ? nullptr : &swapchain_;
+    rendererConfig.options = options_;
+    rendererConfig.scene = std::move(scene);
+    rendererConfig.width = options_.width;
+    rendererConfig.height = options_.height;
+
+    renderer_ = std::make_unique<Renderer>();
+    renderer_->init(std::move(rendererConfig));
 }
 
 void Application::shutdown() {
-    if (context_.device() != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(context_.device());
+    if (renderer_) {
+        renderer_->shutdown();
+        renderer_.reset();
     }
-    if (imageAvailable_ != VK_NULL_HANDLE) {
-        vkDestroySemaphore(context_.device(), imageAvailable_, nullptr);
-        imageAvailable_ = VK_NULL_HANDLE;
-    }
-    if (frameFence_ != VK_NULL_HANDLE) {
-        vkDestroyFence(context_.device(), frameFence_, nullptr);
-        frameFence_ = VK_NULL_HANDLE;
-    }
-    if (commandPool_ != VK_NULL_HANDLE) {
-        vkDestroyCommandPool(context_.device(), commandPool_, nullptr);
-        commandPool_ = VK_NULL_HANDLE;
-        commandBuffer_ = VK_NULL_HANDLE;
-    }
-    if (context_.device() != VK_NULL_HANDLE) {
-        allocator_.destroyBuffer(readbackBuffer_);
-        if (useSwapchain_) {
-            swapchain_.shutdown();
-        } else {
-            allocator_.destroyImage(offscreenTarget_);
-        }
+    if (!options_.headless) {
+        swapchain_.shutdown();
     }
     allocator_.shutdown();
     window_.shutdown();
     context_.shutdown();
 }
 
-void Application::createCommandResources() {
-    VkCommandPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    poolInfo.queueFamilyIndex = context_.graphicsQueueFamily();
-    VK_CHECK(vkCreateCommandPool(context_.device(), &poolInfo, nullptr, &commandPool_));
-
-    VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-    allocInfo.commandPool = commandPool_;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = 1;
-    VK_CHECK(vkAllocateCommandBuffers(context_.device(), &allocInfo, &commandBuffer_));
-
-    VkFenceCreateInfo fenceInfo{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    VK_CHECK(vkCreateFence(context_.device(), &fenceInfo, nullptr, &frameFence_));
-
-    VkSemaphoreCreateInfo semaphoreInfo{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-    VK_CHECK(vkCreateSemaphore(context_.device(), &semaphoreInfo, nullptr, &imageAvailable_));
+void Application::resetOrbitFromCamera() {
+    orbitTarget_ = camera_.target;
+    const glm::vec3 offset = camera_.position - camera_.target;
+    orbitDistance_ = glm::length(offset);
+    orbitYaw_ = std::atan2(offset.x, offset.z);
+    orbitPitch_ = std::asin(std::clamp(offset.y / std::max(orbitDistance_, 0.001F), -1.0F, 1.0F));
 }
 
-void Application::renderHeadlessFrame(uint32_t /*frameIndex*/, uint32_t /*totalFrames*/, bool captureScreenshot) {
-    VK_CHECK(vkWaitForFences(context_.device(), 1, &frameFence_, VK_TRUE, UINT64_MAX));
-    VK_CHECK(vkResetFences(context_.device(), 1, &frameFence_));
-
-    VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    VK_CHECK(vkBeginCommandBuffer(commandBuffer_, &beginInfo));
-
-    cmdImageBarrier(commandBuffer_, offscreenTarget_.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-
-    VkClearColorValue clearColor{};
-    clearColor.float32[0] = 0.05F;
-    clearColor.float32[1] = 0.10F;
-    clearColor.float32[2] = 0.20F;
-    clearColor.float32[3] = 1.0F;
-    cmdBeginColorClear(commandBuffer_, offscreenTarget_.view, offscreenTarget_.extent, clearColor);
-    vkCmdEndRendering(commandBuffer_);
-
-    if (captureScreenshot) {
-        cmdImageBarrier(commandBuffer_, offscreenTarget_.handle, VK_IMAGE_ASPECT_COLOR_BIT,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        cmdCopyImageToBuffer(commandBuffer_, offscreenTarget_.handle, offscreenTarget_.extent, readbackBuffer_.handle);
-    }
-
-    VK_CHECK(vkEndCommandBuffer(commandBuffer_));
-
-    VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &commandBuffer_;
-    VK_CHECK(vkQueueSubmit(context_.graphicsQueue(), 1, &submitInfo, frameFence_));
-    if (captureScreenshot) {
-        VK_CHECK(vkWaitForFences(context_.device(), 1, &frameFence_, VK_TRUE, UINT64_MAX));
-        writeScreenshot(readbackBuffer_);
-    }
-}
-
-void Application::renderWindowedFrame(uint32_t /*frameIndex*/, uint32_t /*totalFrames*/, bool captureScreenshot) {
-    VK_CHECK(vkWaitForFences(context_.device(), 1, &frameFence_, VK_TRUE, UINT64_MAX));
-
-    uint32_t imageIndex = 0;
-    AcquireStatus status = swapchain_.acquire(imageAvailable_, imageIndex);
-    if (status == AcquireStatus::OutOfDate) {
-        swapchain_.recreate();
+void Application::updateInteractiveCamera(float deltaSeconds) {
+    GLFWwindow* window = window_.handle();
+    if (window == nullptr) {
         return;
     }
-    VK_CHECK(vkResetFences(context_.device(), 1, &frameFence_));
 
-    VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    VK_CHECK(vkBeginCommandBuffer(commandBuffer_, &beginInfo));
+    const double scroll = window_.consumeScrollOffset();
+    if (scroll != 0.0) {
+        orbitDistance_ = std::clamp(orbitDistance_ * static_cast<float>(std::pow(0.88F, scroll)), 2.0F, 90.0F);
+    }
 
-    const VkImage swapchainImage = swapchain_.image(imageIndex);
-    cmdImageBarrier(commandBuffer_, swapchainImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-
-    VkClearColorValue clearColor{};
-    clearColor.float32[0] = 0.05F;
-    clearColor.float32[1] = 0.10F;
-    clearColor.float32[2] = 0.20F;
-    clearColor.float32[3] = 1.0F;
-    cmdBeginColorClear(commandBuffer_, swapchain_.imageView(imageIndex), swapchain_.extent(), clearColor);
-    vkCmdEndRendering(commandBuffer_);
-
-    if (captureScreenshot) {
-        cmdImageBarrier(commandBuffer_, swapchainImage, VK_IMAGE_ASPECT_COLOR_BIT,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        cmdCopyImageToBuffer(commandBuffer_, swapchainImage, swapchain_.extent(), readbackBuffer_.handle);
-        cmdImageBarrier(commandBuffer_, swapchainImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
+    double mouseX = 0.0;
+    double mouseY = 0.0;
+    glfwGetCursorPos(window, &mouseX, &mouseY);
+    const bool leftDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    if (leftDown) {
+        if (mouseDragging_) {
+            const double deltaX = mouseX - lastMouseX_;
+            const double deltaY = mouseY - lastMouseY_;
+            orbitYaw_ -= static_cast<float>(deltaX) * 0.005F;
+            orbitPitch_ = std::clamp(orbitPitch_ + static_cast<float>(deltaY) * 0.005F, -1.35F, 1.35F);
+        }
+        mouseDragging_ = true;
     } else {
-        cmdImageBarrier(commandBuffer_, swapchainImage, VK_IMAGE_ASPECT_COLOR_BIT,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
+        mouseDragging_ = false;
+    }
+    lastMouseX_ = mouseX;
+    lastMouseY_ = mouseY;
+
+    const float panSpeed = 14.0F * std::clamp(deltaSeconds, 0.0F, 0.1F);
+    const glm::vec3 forward = glm::normalize(camera_.forward());
+    const glm::vec3 forwardGround = glm::length(glm::vec2(forward.x, forward.z)) > 0.001F
+            ? glm::normalize(glm::vec3(forward.x, 0.0F, forward.z))
+            : glm::vec3(0.0F, 0.0F, -1.0F);
+    const glm::vec3 right = glm::normalize(glm::cross(forwardGround, glm::vec3(0.0F, 1.0F, 0.0F)));
+
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+        orbitTarget_ += forwardGround * panSpeed;
+    }
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+        orbitTarget_ -= forwardGround * panSpeed;
+    }
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
+        orbitTarget_ += right * panSpeed;
+    }
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+        orbitTarget_ -= right * panSpeed;
+    }
+    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) {
+        orbitTarget_.y += panSpeed;
+    }
+    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) {
+        orbitTarget_.y -= panSpeed;
+    }
+    if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
+        camera_ = initialCamera_;
+        resetOrbitFromCamera();
     }
 
-    VK_CHECK(vkEndCommandBuffer(commandBuffer_));
-
-    const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSemaphore renderFinished = swapchain_.renderFinishedSemaphore(imageIndex);
-    VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = &imageAvailable_;
-    submitInfo.pWaitDstStageMask = &waitStage;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &commandBuffer_;
-    submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores = &renderFinished;
-    VK_CHECK(vkQueueSubmit(context_.graphicsQueue(), 1, &submitInfo, frameFence_));
-
-    const bool needsRecreate = swapchain_.present(imageIndex);
-    if (captureScreenshot) {
-        VK_CHECK(vkWaitForFences(context_.device(), 1, &frameFence_, VK_TRUE, UINT64_MAX));
-        writeScreenshot(readbackBuffer_);
-    }
-    if (needsRecreate || status == AcquireStatus::Suboptimal) {
-        swapchain_.recreate();
-    }
-}
-
-void Application::writeScreenshot(const GpuAllocator::Buffer& readback) {
-    util::writePng(options_.screenshot, options_.width, options_.height, static_cast<const uint8_t*>(readback.mapped));
+    const glm::vec3 offset(std::cos(orbitPitch_) * std::sin(orbitYaw_) * orbitDistance_,
+            std::sin(orbitPitch_) * orbitDistance_, std::cos(orbitPitch_) * std::cos(orbitYaw_) * orbitDistance_);
+    camera_.target = orbitTarget_;
+    camera_.position = orbitTarget_ + offset;
 }

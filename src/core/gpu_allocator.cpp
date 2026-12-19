@@ -303,6 +303,18 @@ void GpuAllocator::uploadImage(Image& image, const void* data, VkDeviceSize data
     destroyBuffer(staging);
 }
 
+void GpuAllocator::flushBuffer(const Buffer& buffer) const {
+    if (allocator_ != VK_NULL_HANDLE && buffer.allocation != VK_NULL_HANDLE) {
+        vmaFlushAllocation(allocator_, buffer.allocation, 0, VK_WHOLE_SIZE);
+    }
+}
+
+void GpuAllocator::invalidateBuffer(const Buffer& buffer) const {
+    if (allocator_ != VK_NULL_HANDLE && buffer.allocation != VK_NULL_HANDLE) {
+        vmaInvalidateAllocation(allocator_, buffer.allocation, 0, VK_WHOLE_SIZE);
+    }
+}
+
 void GpuAllocator::submitImmediate(const std::function<void(VkCommandBuffer)>& record) {
     VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
     allocInfo.commandPool = commandPool_;
