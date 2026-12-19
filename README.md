@@ -59,8 +59,8 @@ RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
   `multiDrawIndirect` and shader-sampled-image arrays. A software Vulkan driver (Mesa lavapipe)
   works for headless correctness/smoke tests — never for GPU performance numbers.
 - **Linux build:** Clang (presets) or GCC (parity preset), CMake ≥ 3.24, Ninja, Vulkan
-  headers/loader, and GLFW's X11/Wayland build dependencies (GLFW 3.4 is fetched by CMake if
-  no system 3.4 package is found). Optional: Vulkan validation layers, DXC for shader
+  headers/loader, and GLFW's X11/Wayland build dependencies (GLFW 3.5.1 is fetched by CMake if
+  no system 3.5 package is found). Optional: Vulkan validation layers, DXC for shader
   rebuilds, RenderDoc.
 - **Windows build:** Visual Studio 2022 (MSVC) and CMake ≥ 3.24. Running needs only a Vulkan
   driver — volk loads `vulkan-1.dll` dynamically.

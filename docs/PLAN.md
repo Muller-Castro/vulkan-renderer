@@ -103,7 +103,7 @@ primary way to run windowed mode:
 | Build system | CMake + Ninja + `CMakePresets.json` | Industry standard, first-class MSVC/Windows, FetchContent, CTest, `compile_commands.json` |
 | Compilers | Clang (primary Linux dev), GCC (CI parity), MSVC (Windows) | Broad compiler coverage; sanitizer-friendly Clang; MSVC required on Windows |
 | Formatting / analysis | `.clang-format`, `.clang-tidy`, `.clangd`, `.editorconfig`, pre-commit | Enforced consistently via git hooks and CI static checks |
-| Windowing | GLFW 3.4 (`GLFW_NO_API`), FetchContent pinned tag | Standard, lightweight, Win32 + Wayland/X11, easy headless |
+| Windowing | GLFW 3.5.1 (`GLFW_NO_API`), FetchContent pinned tag | Standard, lightweight, Win32 + Wayland/X11, easy headless |
 | Vulkan loading | volk (vendored) | Dynamic loading; no SDK needed to run on Windows/Linux |
 | GPU memory | VMA (vendored) | Industry-standard allocator; keeps focus on rendering |
 | Math | GLM (vendored headers) + own `math/` helpers | Reliable primitives + demonstrable 3D-math ownership |
@@ -122,7 +122,7 @@ primary way to run windowed mode:
 
 Dependencies policy: no git submodules. Tiny/single-header libraries are vendored under
 `third_party/<lib>/` with their license files; GLFW is fetched via CMake `FetchContent` pinned
-to tag 3.4 with a `find_package(glfw3 3.4)` fallback.
+to tag 3.5.1 with a `find_package(glfw3 3.5)` fallback.
 
 ---
 
