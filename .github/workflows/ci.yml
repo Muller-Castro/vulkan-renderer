@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    name: Static checks (pre-commit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pre-commit
+        run: python3 -m pip install pre-commit
+      - name: Run pre-commit hooks
+        run: pre-commit run --all-files --show-diff-on-failure
+
+  linux:
+    name: Linux (Clang + GCC, lavapipe smoke)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config g++ \
+            libvulkan-dev vulkan-tools vulkan-validationlayers mesa-vulkan-drivers \
+            glslang-tools spirv-tools \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxxf86vm-dev
+      - name: Configure and build (Clang, Release)
+        run: |
+          cmake --preset linux-release
+          cmake --build --preset linux-release
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Headless lavapipe smoke test
+        run: |
+          ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)
+          VK_ICD_FILENAMES="$ICD" ./build/vulkan_renderer --headless --frames 2 --width 640 --height 360 \
+            --screenshot smoke.png --validation
+          test -s smoke.png
+      - name: Configure and build (GCC, Release parity)
+        run: |
+          cmake --preset linux-gcc-release
+          cmake --build --preset linux-gcc-release
+      - name: Unit tests (GCC)
+        run: ctest --test-dir build-gcc --output-on-failure
+
+  windows:
+    name: Windows (MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure and build (MSVC)
+        run: |
+          cmake --preset windows-msvc
+          cmake --build --preset windows-release
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
