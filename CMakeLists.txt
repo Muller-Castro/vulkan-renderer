@@ -46,7 +46,8 @@ list(REMOVE_ITEM VR_SOURCES "${CMAKE_SOURCE_DIR}/src/main.cpp" "${CMAKE_SOURCE_D
 
 add_library(vr STATIC ${VR_SOURCES})
 target_include_directories(vr PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(vr PUBLIC vr_deps glfw)
+target_include_directories(vr PRIVATE ${CMAKE_SOURCE_DIR}/third_party/renderdoc)
+target_link_libraries(vr PUBLIC vr_deps glfw Threads::Threads ${CMAKE_DL_LIBS})
 target_compile_definitions(vr PUBLIC VR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 function(vr_apply_warnings target)

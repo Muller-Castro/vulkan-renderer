@@ -1,4 +1,5 @@
 include(FetchContent)
+find_package(Threads REQUIRED)
 
 # GLFW: prefer a system package if it is at least 3.4; otherwise fetch the pinned release.
 find_package(glfw3 3.4 QUIET)
