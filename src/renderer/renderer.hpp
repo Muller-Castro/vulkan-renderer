@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -43,7 +44,7 @@ public:
 
     struct Stats {
         double gpuTotalMs = 0.0;
-        double cpuRecordMs = 0.0;
+        double cpuFrameMs = 0.0;
         std::vector<PassTiming> passTimings;
         uint32_t visibleInstances = 0;
         uint32_t totalInstances = 0;
@@ -66,11 +67,15 @@ public:
 
     const Stats& stats() const { return stats_; }
     VkFormat targetFormat() const { return targetFormat_; }
+    uint32_t instanceCount() const { return instanceCount_; }
+    uint32_t lightCount() const { return lightCount_; }
 
 private:
     struct FrameSlot {
         VkCommandPool commandPool = VK_NULL_HANDLE;
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+        std::vector<VkCommandPool> passCommandPools;
+        std::vector<VkCommandBuffer> passCommandBuffers;
         VkFence fence = VK_NULL_HANDLE;
         VkSemaphore imageAvailable = VK_NULL_HANDLE;
         VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
@@ -89,7 +94,7 @@ private:
         GpuAllocator::Buffer tileIndices;
         RenderGraph graph;
         bool hasPendingTimings = false;
-        double pendingCpuRecordMs = 0.0;
+        double pendingCpuFrameMs = 0.0;
     };
 
     void createDescriptorLayouts();
@@ -175,4 +180,6 @@ private:
     std::array<FrameSlot, kMaxFramesInFlight> slots_{};
     uint32_t frameCounter_ = 0;
     Stats stats_;
+    std::mutex descriptorMutex_;
+    static constexpr uint32_t kMaxRecordedPasses = 32;
 };

@@ -42,6 +42,15 @@ VkClearColorValue blackClearColor() {
     return value;
 }
 
+VkClearColorValue skyClearColor() {
+    VkClearColorValue value{};
+    value.float32[0] = 0.020F;
+    value.float32[1] = 0.032F;
+    value.float32[2] = 0.058F;
+    value.float32[3] = 1.0F;
+    return value;
+}
+
 } // namespace
 
 Renderer::~Renderer() {
@@ -182,6 +191,11 @@ void Renderer::shutdown() {
             vkDestroyFence(device, slot.fence, nullptr);
             slot.fence = VK_NULL_HANDLE;
         }
+        for (VkCommandPool pool : slot.passCommandPools) {
+            vkDestroyCommandPool(device, pool, nullptr);
+        }
+        slot.passCommandPools.clear();
+        slot.passCommandBuffers.clear();
         if (slot.commandPool != VK_NULL_HANDLE) {
             vkDestroyCommandPool(device, slot.commandPool, nullptr);
             slot.commandPool = VK_NULL_HANDLE;
@@ -545,6 +559,22 @@ void Renderer::createFrameSlots() {
         cmdInfo.commandBufferCount = 1;
         VK_CHECK(vkAllocateCommandBuffers(device, &cmdInfo, &slot.commandBuffer));
 
+        // Each parallel-recorded pass owns its command pool so the validation layer's
+        // threading checks never see concurrent use of a shared pool object.
+        slot.passCommandPools.resize(kMaxRecordedPasses);
+        slot.passCommandBuffers.resize(kMaxRecordedPasses);
+        for (uint32_t i = 0; i < kMaxRecordedPasses; ++i) {
+            VkCommandPoolCreateInfo passPoolInfo{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+            passPoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            passPoolInfo.queueFamilyIndex = context_->graphicsQueueFamily();
+            VK_CHECK(vkCreateCommandPool(device, &passPoolInfo, nullptr, &slot.passCommandPools[i]));
+            VkCommandBufferAllocateInfo passCmdInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+            passCmdInfo.commandPool = slot.passCommandPools[i];
+            passCmdInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            passCmdInfo.commandBufferCount = 1;
+            VK_CHECK(vkAllocateCommandBuffers(device, &passCmdInfo, &slot.passCommandBuffers[i]));
+        }
+
         VkFenceCreateInfo fenceInfo{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
         fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         VK_CHECK(vkCreateFence(device, &fenceInfo, nullptr, &slot.fence));
@@ -641,7 +671,7 @@ void Renderer::collectTimerResults(FrameSlot& slot) {
                     { i < names.size() ? names[i].name : std::string("pass"), std::max(0.0, end - start) });
         }
     }
-    stats_.cpuRecordMs = slot.pendingCpuRecordMs;
+    stats_.cpuFrameMs = slot.pendingCpuFrameMs;
     allocator_->invalidateBuffer(slot.cullStats);
     stats_.visibleInstances = slot.statsMapped != nullptr ? slot.statsMapped[0] : 0;
     stats_.totalInstances = instanceCount_;
@@ -650,6 +680,7 @@ void Renderer::collectTimerResults(FrameSlot& slot) {
 }
 
 VkDescriptorSet Renderer::allocateDescriptorSet(FrameSlot& slot, VkDescriptorSetLayout layout) {
+    std::lock_guard<std::mutex> lock(descriptorMutex_);
     VkDescriptorSetAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     allocInfo.descriptorPool = slot.descriptorPool;
     allocInfo.descriptorSetCount = 1;
@@ -661,6 +692,7 @@ VkDescriptorSet Renderer::allocateDescriptorSet(FrameSlot& slot, VkDescriptorSet
 
 void Renderer::writeBufferDescriptor(VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkBuffer buffer,
         VkDeviceSize offset, VkDeviceSize range) {
+    std::lock_guard<std::mutex> lock(descriptorMutex_);
     VkDescriptorBufferInfo bufferInfo{};
     bufferInfo.buffer = buffer;
     bufferInfo.offset = offset;
@@ -676,6 +708,7 @@ void Renderer::writeBufferDescriptor(VkDescriptorSet set, uint32_t binding, VkDe
 
 void Renderer::writeImageDescriptor(VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkImageView view,
         VkImageLayout layout, VkSampler sampler) {
+    std::lock_guard<std::mutex> lock(descriptorMutex_);
     VkDescriptorImageInfo imageInfo{};
     imageInfo.sampler = sampler;
     imageInfo.imageView = view;
@@ -691,6 +724,7 @@ void Renderer::writeImageDescriptor(VkDescriptorSet set, uint32_t binding, VkDes
 
 void Renderer::writeImageArrayDescriptor(
         VkDescriptorSet set, uint32_t binding, VkDescriptorType type, const std::vector<VkDescriptorImageInfo>& infos) {
+    std::lock_guard<std::mutex> lock(descriptorMutex_);
     VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
     write.dstSet = set;
     write.dstBinding = binding;
@@ -749,6 +783,7 @@ bool Renderer::renderFrame(
         collectTimerResults(slot);
         slot.hasPendingTimings = false;
     }
+    const auto frameStart = std::chrono::steady_clock::now();
 
     if (swapchain_ != nullptr) {
         const VkExtent2D extent = swapchain_->extent();
@@ -1025,7 +1060,7 @@ bool Renderer::renderFrame(
         desc.name = "forward_pbr";
         desc.colorAttachments = { hdrH };
         desc.clearColor = true;
-        desc.clearColorValue = blackClearColor();
+        desc.clearColorValue = skyClearColor();
         desc.depthAttachment = depthH;
         desc.depthReadOnly = options_.depthPrepass;
         desc.clearDepth = !options_.depthPrepass;
@@ -1218,11 +1253,11 @@ bool Renderer::renderFrame(
                 static_cast<VkDeviceSize>(targetExtent_.width) * targetExtent_.height * 4);
         graph.addComputePass(
                 "screenshot_copy",
-                [&](RenderGraph::PassBuilder& builder) {
+                [&, readbackH](RenderGraph::PassBuilder& builder) {
                     builder.readImage(targetH, ImageUsage::TransferSrc);
                     builder.writeBuffer(readbackH, BufferUsage::TransferDst);
                 },
-                [&](VkCommandBuffer cmd, const RenderGraph& resources) {
+                [&, readbackH](VkCommandBuffer cmd, const RenderGraph& resources) {
                     VkBufferImageCopy2 region{ VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2 };
                     region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
                     region.imageSubresource.layerCount = 1;
@@ -1239,17 +1274,52 @@ bool Renderer::renderFrame(
 
     graph.compile();
 
-    const auto recordStart = std::chrono::steady_clock::now();
-    VK_CHECK(vkResetCommandPool(device, slot.commandPool, 0));
-    VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    VK_CHECK(vkBeginCommandBuffer(slot.commandBuffer, &beginInfo));
-    graph.execute(slot.commandBuffer, slot.transientPool, &context_->debug(), &slot.timer);
-    VK_CHECK(vkEndCommandBuffer(slot.commandBuffer));
+    std::vector<VkCommandBuffer> submitBuffers;
+    if (options_.singleThreaded) {
+        VK_CHECK(vkResetCommandPool(device, slot.commandPool, 0));
+        VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        VK_CHECK(vkBeginCommandBuffer(slot.commandBuffer, &beginInfo));
+        graph.execute(slot.commandBuffer, slot.transientPool, &context_->debug(), &slot.timer);
+        VK_CHECK(vkEndCommandBuffer(slot.commandBuffer));
+        submitBuffers.push_back(slot.commandBuffer);
+    } else {
+        graph.resolveResources(slot.transientPool);
+        const size_t passCount = graph.passCount();
+        const size_t taskCount = passCount + 1; // last command buffer holds final barriers + total end timestamp
+        if (taskCount > slot.passCommandBuffers.size()) {
+            util::fatal("Render graph recorded {} passes, exceeding the per-slot limit of {}", passCount,
+                    kMaxRecordedPasses);
+        }
+        for (size_t i = 0; i < taskCount; ++i) {
+            VK_CHECK(vkResetCommandPool(device, slot.passCommandPools[i], 0));
+        }
+        jobs_->parallelFor(static_cast<uint32_t>(taskCount), 1, [&](uint32_t task) {
+            VkCommandBuffer cmd = slot.passCommandBuffers[task];
+            VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+            beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
+            if (task < passCount) {
+                if (task == 0) {
+                    slot.timer.reset(cmd);
+                    slot.timer.writeTimestampAt(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0);
+                }
+                graph.recordPass(cmd, task, &context_->debug(), &slot.timer);
+            } else {
+                graph.recordFinal(cmd, &slot.timer);
+            }
+            VK_CHECK(vkEndCommandBuffer(cmd));
+        });
+        graph.releaseResources(slot.transientPool);
+        submitBuffers.reserve(taskCount);
+        for (size_t i = 0; i < taskCount; ++i) {
+            submitBuffers.push_back(slot.passCommandBuffers[i]);
+        }
+    }
 
     VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &slot.commandBuffer;
+    submitInfo.commandBufferCount = static_cast<uint32_t>(submitBuffers.size());
+    submitInfo.pCommandBuffers = submitBuffers.data();
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSemaphore renderFinished = VK_NULL_HANDLE;
     if (isWindowed) {
@@ -1262,8 +1332,8 @@ bool Renderer::renderFrame(
     }
     VK_CHECK(vkResetFences(device, 1, &slot.fence));
     VK_CHECK(vkQueueSubmit(context_->graphicsQueue(), 1, &submitInfo, slot.fence));
-    const auto recordEnd = std::chrono::steady_clock::now();
-    slot.pendingCpuRecordMs = std::chrono::duration<double, std::milli>(recordEnd - recordStart).count();
+    const auto frameEnd = std::chrono::steady_clock::now();
+    slot.pendingCpuFrameMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
 
     ++frameCounter_;
 

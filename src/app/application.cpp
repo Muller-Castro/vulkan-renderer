@@ -1,6 +1,6 @@
 #include "app/application.hpp"
 
-#include "jobs/job_system.hpp"
+#include "profiling/benchmark.hpp"
 #include "scene/scene.hpp"
 #include "util/log.hpp"
 #include "util/platform.hpp"
@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
 
 Application::Application(CliOptions options) : options_(std::move(options)) {}
 
@@ -19,10 +20,38 @@ Application::~Application() {
 int Application::run() {
     init();
 
-    const uint32_t totalFrames = options_.frames != 0 ? options_.frames : (options_.headless ? 3U : 0U);
+    const bool benchmark = options_.benchmark;
+    const uint32_t warmupFrames = benchmark ? options_.warmup : 0U;
+    const uint32_t measuredFrames = benchmark ? (options_.frames != 0 ? options_.frames : 300U) : 0U;
+    const uint32_t totalFrames = benchmark ? (warmupFrames + measuredFrames)
+                                           : (options_.frames != 0 ? options_.frames : (options_.headless ? 3U : 0U));
     const uint32_t captureFrame = totalFrames > 0 ? totalFrames - 1 : 1U;
     const auto startTime = std::chrono::steady_clock::now();
     auto lastFrameTime = startTime;
+
+    BenchmarkRunner runner;
+    if (benchmark) {
+        const VkPhysicalDeviceProperties& properties = context_.deviceProperties();
+        BenchmarkMetadata metadata;
+        metadata.deviceName = context_.deviceName();
+        metadata.driverName = context_.driverName();
+        metadata.driverInfo = context_.driverInfo();
+        metadata.apiVersion = std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." +
+                std::to_string(VK_VERSION_MINOR(properties.apiVersion)) + "." +
+                std::to_string(VK_VERSION_PATCH(properties.apiVersion));
+        metadata.width = options_.width;
+        metadata.height = options_.height;
+        metadata.warmupFrames = warmupFrames;
+        metadata.measuredFrames = measuredFrames;
+        metadata.instances = renderer_->instanceCount();
+        metadata.pointLights = renderer_->lightCount();
+        metadata.gpuCull = options_.gpuCull;
+        metadata.depthPrepass = options_.depthPrepass;
+        metadata.bloom = options_.bloom;
+        metadata.multiThreaded = !options_.singleThreaded;
+        metadata.scene = options_.scene;
+        runner.setMetadata(std::move(metadata));
+    }
 
     uint32_t frame = 0;
     while (totalFrames == 0 || frame < totalFrames) {
@@ -65,17 +94,31 @@ int Application::run() {
             continue;
         }
 
-        if (options_.stats || options_.benchmark) {
-            const Renderer::Stats& stats = renderer_->stats();
-            util::info("frame {}: gpu {:.3f} ms, cpu {:.3f} ms, visible {}/{}", frame, stats.gpuTotalMs,
-                    stats.cpuRecordMs, stats.visibleInstances, stats.totalInstances);
-            if (options_.stats) {
+        const Renderer::Stats& stats = renderer_->stats();
+        if (benchmark) {
+            if (frame >= warmupFrames) {
+                BenchmarkFrame collected;
+                collected.cpuMs = stats.cpuFrameMs;
+                collected.gpuTotalMs = stats.gpuTotalMs;
+                collected.visibleInstances = stats.visibleInstances;
+                collected.passMilliseconds.reserve(stats.passTimings.size());
                 for (const Renderer::PassTiming& timing : stats.passTimings) {
-                    util::info("    {:<18} {:7.3f} ms", timing.name, timing.milliseconds);
+                    collected.passMilliseconds.emplace_back(timing.name, timing.milliseconds);
                 }
+                runner.addFrame(std::move(collected));
+            }
+        } else if (options_.stats) {
+            util::info("frame {}: gpu {:.3f} ms, cpu {:.3f} ms, visible {}/{}", frame, stats.gpuTotalMs,
+                    stats.cpuFrameMs, stats.visibleInstances, stats.totalInstances);
+            for (const Renderer::PassTiming& timing : stats.passTimings) {
+                util::info("    {:<18} {:7.3f} ms", timing.name, timing.milliseconds);
             }
         }
         ++frame;
+    }
+
+    if (benchmark) {
+        runner.finish(options_.csv);
     }
 
     shutdown();

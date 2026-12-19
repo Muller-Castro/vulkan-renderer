@@ -2,14 +2,15 @@
 
 #include <volk.h>
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
 class VulkanContext;
 
-// GPU timestamp query wrapper for one frame slot. Record timestamps in command order via
-// writeTimestamp() after reset(); read absolute millisecond values after the frame fence
-// completes via collectMilliseconds().
+// GPU timestamp query wrapper for one frame slot. Timestamps are written at deterministic
+// query indices so multiple command buffers can record in parallel; call
+// collectMilliseconds() after the frame fence completes.
 class GpuTimer {
 public:
     void init(VulkanContext& ctx, uint32_t maxQueries);
@@ -17,7 +18,8 @@ public:
 
     void reset(VkCommandBuffer cmd);
     void writeTimestamp(VkCommandBuffer cmd, VkPipelineStageFlags2 stage);
-    uint32_t usedQueries() const { return used_; }
+    void writeTimestampAt(VkCommandBuffer cmd, VkPipelineStageFlags2 stage, uint32_t queryIndex);
+    uint32_t usedQueries() const { return used_.load(std::memory_order_acquire); }
 
     // Returns one millisecond value per recorded timestamp (absolute, monotonic within frame).
     std::vector<double> collectMilliseconds() const;
@@ -26,6 +28,6 @@ private:
     VulkanContext* ctx_ = nullptr;
     VkQueryPool pool_ = VK_NULL_HANDLE;
     uint32_t maxQueries_ = 0;
-    uint32_t used_ = 0;
+    std::atomic<uint32_t> used_{ 0 };
     uint32_t validBits_ = 64;
 };

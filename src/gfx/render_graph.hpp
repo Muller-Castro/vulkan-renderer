@@ -56,6 +56,11 @@ BufferAccess makeBufferAccess(BufferUsage usage, VkPipelineStageFlags2 stage = V
 // Declarative frame render graph: passes declare resource reads/writes, the graph infers
 // dependencies, topologically orders passes, inserts synchronization2 barriers with layout
 // transitions, and manages transient images from a per-frame-slot pool.
+//
+// Dependency contract: per resource, writer passes are ordered in declaration order
+// (write-after-write) and every reader is ordered after all writers (read-after-write).
+// Resources are expected to have a single writer per frame; multiple writers are supported
+// only for sequential overwrites without an intervening reader.
 class RenderGraph {
 public:
     static constexpr uint32_t kInvalid = 0xFFFFFFFFu;
@@ -142,6 +147,15 @@ public:
     void compile();
     void execute(
             VkCommandBuffer cmd, TransientPool& pool, const DebugUtils* debug = nullptr, GpuTimer* timer = nullptr);
+
+    // Split execution for parallel command-buffer recording: resolve resources once, record
+    // each pass into its own command buffer (in execution order), then final barriers and
+    // release the transient pool.
+    size_t passCount() const { return executionOrder_.size(); }
+    void resolveResources(TransientPool& pool);
+    void recordPass(VkCommandBuffer cmd, size_t orderIndex, const DebugUtils* debug, GpuTimer* timer);
+    void recordFinal(VkCommandBuffer cmd, GpuTimer* timer);
+    void releaseResources(TransientPool& pool);
 
     // Resolved physical resources; valid only while an execute() callback is running.
     VkImage image(ImageHandle handle) const { return resolvedImages_[handle.index].image; }

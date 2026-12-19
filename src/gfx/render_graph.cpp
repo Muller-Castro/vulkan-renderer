@@ -584,11 +584,7 @@ void RenderGraph::emitFinalBarriers(VkCommandBuffer cmd) const {
     vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
-void RenderGraph::execute(VkCommandBuffer cmd, TransientPool& pool, const DebugUtils* debug, GpuTimer* timer) {
-    if (timer != nullptr) {
-        timer->reset(cmd);
-        timer->writeTimestamp(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
-    }
+void RenderGraph::resolveResources(TransientPool& pool) {
     resolvedImages_.resize(images_.size());
     for (size_t i = 0; i < images_.size(); ++i) {
         const ImageResource& resource = images_[i];
@@ -609,88 +605,106 @@ void RenderGraph::execute(VkCommandBuffer cmd, TransientPool& pool, const DebugU
             resolved.aspect = pooled.aspect;
         }
     }
-
     resolvedBuffers_.resize(buffers_.size());
     for (size_t i = 0; i < buffers_.size(); ++i) {
         resolvedBuffers_[i] = buffers_[i].buffer;
     }
+}
 
-    for (uint32_t passIndex : executionOrder_) {
-        const Pass& pass = passes_[passIndex];
-        if (timer != nullptr) {
-            timer->writeTimestamp(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+void RenderGraph::recordPass(VkCommandBuffer cmd, size_t orderIndex, const DebugUtils* debug, GpuTimer* timer) {
+    const uint32_t passIndex = executionOrder_[orderIndex];
+    const Pass& pass = passes_[passIndex];
+    if (timer != nullptr) {
+        timer->writeTimestampAt(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, static_cast<uint32_t>(1 + 2 * orderIndex));
+    }
+    if (debug != nullptr) {
+        const std::array<float, 4> color = pass.graphics ? std::array<float, 4>{ 0.20F, 0.55F, 0.90F, 1.0F }
+                                                         : std::array<float, 4>{ 0.90F, 0.55F, 0.20F, 1.0F };
+        debug->beginLabel(cmd, pass.name.c_str(), color);
+    }
+
+    emitBarriers(cmd, pass);
+
+    if (pass.graphics) {
+        const GraphicsPassDesc& desc = pass.graphicsDesc;
+        std::vector<VkRenderingAttachmentInfo> colorAttachments;
+        colorAttachments.reserve(desc.colorAttachments.size());
+        for (ImageHandle handle : desc.colorAttachments) {
+            VkRenderingAttachmentInfo attachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+            attachment.imageView = resolvedImages_[handle.index].view;
+            attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            attachment.loadOp = desc.clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            attachment.clearValue.color = desc.clearColorValue;
+            colorAttachments.push_back(attachment);
         }
-        if (debug != nullptr) {
-            const std::array<float, 4> color = pass.graphics ? std::array<float, 4>{ 0.20F, 0.55F, 0.90F, 1.0F }
-                                                             : std::array<float, 4>{ 0.90F, 0.55F, 0.20F, 1.0F };
-            debug->beginLabel(cmd, pass.name.c_str(), color);
+
+        VkRenderingAttachmentInfo depthAttachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+        if (desc.depthAttachment.valid()) {
+            depthAttachment.imageView = resolvedImages_[desc.depthAttachment.index].view;
+            depthAttachment.imageLayout = desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                             : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            depthAttachment.loadOp = desc.clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            depthAttachment.storeOp = desc.depthReadOnly ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE;
+            depthAttachment.clearValue.depthStencil.depth = desc.clearDepthValue;
         }
 
-        emitBarriers(cmd, pass);
+        VkRenderingInfo renderingInfo{ VK_STRUCTURE_TYPE_RENDERING_INFO };
+        renderingInfo.renderArea = { { 0, 0 }, pass.renderArea };
+        renderingInfo.layerCount = 1;
+        renderingInfo.colorAttachmentCount = static_cast<uint32_t>(colorAttachments.size());
+        renderingInfo.pColorAttachments = colorAttachments.empty() ? nullptr : colorAttachments.data();
+        renderingInfo.pDepthAttachment = desc.depthAttachment.valid() ? &depthAttachment : nullptr;
+        vkCmdBeginRendering(cmd, &renderingInfo);
 
-        if (pass.graphics) {
-            const GraphicsPassDesc& desc = pass.graphicsDesc;
-            std::vector<VkRenderingAttachmentInfo> colorAttachments;
-            colorAttachments.reserve(desc.colorAttachments.size());
-            for (ImageHandle handle : desc.colorAttachments) {
-                VkRenderingAttachmentInfo attachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-                attachment.imageView = resolvedImages_[handle.index].view;
-                attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                attachment.loadOp = desc.clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-                attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                attachment.clearValue.color = desc.clearColorValue;
-                colorAttachments.push_back(attachment);
-            }
+        VkViewport viewport{};
+        viewport.x = 0.0F;
+        viewport.y = 0.0F;
+        viewport.width = static_cast<float>(pass.renderArea.width);
+        viewport.height = static_cast<float>(pass.renderArea.height);
+        viewport.minDepth = 0.0F;
+        viewport.maxDepth = 1.0F;
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        VkRect2D scissor{ { 0, 0 }, pass.renderArea };
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-            VkRenderingAttachmentInfo depthAttachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-            if (desc.depthAttachment.valid()) {
-                depthAttachment.imageView = resolvedImages_[desc.depthAttachment.index].view;
-                depthAttachment.imageLayout = desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                                                 : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-                depthAttachment.loadOp = desc.clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-                depthAttachment.storeOp =
-                        desc.depthReadOnly ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE;
-                depthAttachment.clearValue.depthStencil.depth = desc.clearDepthValue;
-            }
-
-            VkRenderingInfo renderingInfo{ VK_STRUCTURE_TYPE_RENDERING_INFO };
-            renderingInfo.renderArea = { { 0, 0 }, pass.renderArea };
-            renderingInfo.layerCount = 1;
-            renderingInfo.colorAttachmentCount = static_cast<uint32_t>(colorAttachments.size());
-            renderingInfo.pColorAttachments = colorAttachments.empty() ? nullptr : colorAttachments.data();
-            renderingInfo.pDepthAttachment = desc.depthAttachment.valid() ? &depthAttachment : nullptr;
-            vkCmdBeginRendering(cmd, &renderingInfo);
-
-            VkViewport viewport{};
-            viewport.x = 0.0F;
-            viewport.y = 0.0F;
-            viewport.width = static_cast<float>(pass.renderArea.width);
-            viewport.height = static_cast<float>(pass.renderArea.height);
-            viewport.minDepth = 0.0F;
-            viewport.maxDepth = 1.0F;
-            vkCmdSetViewport(cmd, 0, 1, &viewport);
-            VkRect2D scissor{ { 0, 0 }, pass.renderArea };
-            vkCmdSetScissor(cmd, 0, 1, &scissor);
-
-            if (pass.execute) {
-                pass.execute(cmd, *this);
-            }
-            vkCmdEndRendering(cmd);
-        } else if (pass.execute) {
+        if (pass.execute) {
             pass.execute(cmd, *this);
         }
-
-        if (debug != nullptr) {
-            debug->endLabel(cmd);
-        }
-        if (timer != nullptr) {
-            timer->writeTimestamp(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
-        }
+        vkCmdEndRendering(cmd);
+    } else if (pass.execute) {
+        pass.execute(cmd, *this);
     }
 
+    if (debug != nullptr) {
+        debug->endLabel(cmd);
+    }
+    if (timer != nullptr) {
+        timer->writeTimestampAt(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, static_cast<uint32_t>(2 + 2 * orderIndex));
+    }
+}
+
+void RenderGraph::recordFinal(VkCommandBuffer cmd, GpuTimer* timer) {
     emitFinalBarriers(cmd);
     if (timer != nullptr) {
-        timer->writeTimestamp(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+        timer->writeTimestampAt(
+                cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, static_cast<uint32_t>(1 + 2 * executionOrder_.size()));
     }
+}
+
+void RenderGraph::releaseResources(TransientPool& pool) {
     pool.releaseAll();
+}
+
+void RenderGraph::execute(VkCommandBuffer cmd, TransientPool& pool, const DebugUtils* debug, GpuTimer* timer) {
+    resolveResources(pool);
+    if (timer != nullptr) {
+        timer->reset(cmd);
+        timer->writeTimestampAt(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0);
+    }
+    for (size_t orderIndex = 0; orderIndex < executionOrder_.size(); ++orderIndex) {
+        recordPass(cmd, orderIndex, debug, timer);
+    }
+    recordFinal(cmd, timer);
+    releaseResources(pool);
 }
