@@ -11,7 +11,10 @@ $ErrorActionPreference = "Stop"
 
 $bin = Join-Path $BuildDir "vulkan_renderer.exe"
 if (-not (Test-Path $bin)) {
-    throw "error: $bin not found (build the windows-release preset first and pass -BuildDir)"
+    $bin = Join-Path $BuildDir "vulkan_renderer"
+}
+if (-not (Test-Path $bin)) {
+    throw "error: vulkan_renderer not found in '$BuildDir' (build a release preset first and pass -BuildDir)"
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
