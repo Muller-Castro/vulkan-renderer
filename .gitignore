@@ -1,6 +1,9 @@
 # Build outputs
 build/
+build-*/
 out/
+out*.png
+out*.csv
 cmake-build-*/
 bin/
 *.o
@@ -16,8 +19,9 @@ compile_commands.json
 .cache/
 CMakeUserPresets.json
 
-# Shader/SPIR-V build artifacts
+# Shader/SPIR-V build artifacts (compiled SPIR-V in shaders/compiled/ is committed)
 *.spv
+!shaders/compiled/*.spv
 *.spv.*
 *.dxil
 
