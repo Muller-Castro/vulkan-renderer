@@ -3,9 +3,32 @@
 #include "util/log.hpp"
 #include "util/vk_check.hpp"
 
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
 namespace {
 void glfwErrorCallback(int errorCode, const char* description) {
     util::error("GLFW error {}: {}", errorCode, description != nullptr ? description : "(no description)");
+}
+
+// Uses GLFW's own loader handle so this check does not initialize volk early.
+bool instanceExtensionAvailable(const char* name) {
+    const auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(
+            glfwGetInstanceProcAddress(nullptr, "vkEnumerateInstanceExtensionProperties"));
+    if (enumerate == nullptr) {
+        return false;
+    }
+    uint32_t count = 0;
+    if (enumerate(nullptr, &count, nullptr) != VK_SUCCESS) {
+        return false;
+    }
+    std::vector<VkExtensionProperties> extensions(count);
+    if (enumerate(nullptr, &count, extensions.data()) != VK_SUCCESS) {
+        return false;
+    }
+    return std::any_of(extensions.begin(), extensions.end(),
+            [name](const VkExtensionProperties& extension) { return std::strcmp(extension.extensionName, name) == 0; });
 }
 } // namespace
 
@@ -29,6 +52,20 @@ void Window::init(const WindowConfig& config) {
     }
     glfwInitialized_ = true;
 
+    // Wayland is preferred when GLFW selected it, unless the Vulkan instance lacks the
+    // Wayland surface extension (for example under capture layers such as RenderDoc). In that
+    // case reinitialize GLFW with X11/XWayland so the window and capture workflow still work.
+    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND && !instanceExtensionAvailable("VK_KHR_wayland_surface")) {
+        glfwTerminate();
+        glfwInitialized_ = false;
+        glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+        if (glfwInit() != GLFW_TRUE) {
+            util::fatal("Failed to initialize GLFW on X11 after the Wayland surface extension was unavailable");
+        }
+        glfwInitialized_ = true;
+        util::info("Wayland Vulkan surface extension unavailable; falling back to X11/XWayland");
+    }
+
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
@@ -45,7 +82,10 @@ void Window::init(const WindowConfig& config) {
     glfwGetFramebufferSize(window_, &width, &height);
     width_ = static_cast<uint32_t>(width);
     height_ = static_cast<uint32_t>(height);
-    util::info("Window created: {}x{} ({})", width_, height_, glfwGetVersionString());
+    const int platform = glfwGetPlatform();
+    const char* platformName =
+            platform == GLFW_PLATFORM_WAYLAND ? "Wayland" : (platform == GLFW_PLATFORM_X11 ? "X11" : "native");
+    util::info("Window created: {}x{} ({}; GLFW {})", width_, height_, platformName, glfwGetVersionString());
 }
 
 void Window::shutdown() {

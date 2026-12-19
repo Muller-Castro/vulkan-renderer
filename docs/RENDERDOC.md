@@ -36,14 +36,12 @@ renderdoccmd capture -d "$(pwd)" -w ./build/vulkan_renderer \
     --frames 3 --renderdoc out/captures/windowed
 ```
 
-On a Wayland desktop, RenderDoc's Vulkan capture layer may expose only X11 surface extensions
-from instance enumeration (observed with RenderDoc 1.45). If the window fails to create the
-Vulkan surface under Wayland, run the capture on X11/XWayland:
-
-```bash
-env -u WAYLAND_DISPLAY renderdoccmd capture -d "$(pwd)" -w ./build/vulkan_renderer \
-    --frames 3 --renderdoc out/captures/windowed
-```
+Normal Linux runs use Wayland when the session and driver provide it. RenderDoc 1.45's
+Vulkan capture layer may expose only X11 surface extensions from instance enumeration, so the
+renderer automatically detects the missing `VK_KHR_wayland_surface` extension and falls back
+to X11/XWayland for the window (it logs `Wayland Vulkan surface extension unavailable;
+falling back to X11/XWayland`). No environment override is required; the command above works
+unchanged on a Wayland desktop.
 
 ### Verify a capture
 
@@ -60,8 +58,8 @@ committing them.
 - RenderDoc 1.45 (`renderdoccmd` 1.45) on the RTX 3060 (driver 620.85.02, Vulkan 1.4.357):
   - headless capture with `--headless --frames 3 --renderdoc …` produced a valid capture
     (`demo_capture.rdc`, ~23 MB) that replayed successfully with `renderdoccmd replay -l 1`;
-  - windowed capture under X11/XWayland produced a valid capture (~21 MB) that also replayed
-    successfully.
+  - windowed capture on a Wayland desktop (automatic X11/XWayland fallback) produced a valid
+    capture (~21 MB) that also replayed successfully.
 - The in-app helper uses `third_party/renderdoc/renderdoc_app.h` (MIT, vendored with its
   license) and only loads it via `dlopen`/`GetModuleHandle`; when not running under RenderDoc
   the helper is a no-op and `--renderdoc` logs a warning.

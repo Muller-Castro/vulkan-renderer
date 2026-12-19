@@ -33,9 +33,10 @@ RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
 - **HDR post-processing** — RGBA16F HDR target, 5-level bloom downsample/upsample chain with
   threshold prefilter, ACES tone mapping and exposure, output to an sRGB swapchain or an
   offscreen sRGB target for headless mode.
-- **Windowed and headless modes** — GLFW window + swapchain on Linux (Wayland/X11) and
-  Windows, or `--headless` offscreen rendering with PNG screenshot and no display server
-  (works with Mesa lavapipe for CI).
+- **Windowed and headless modes** — GLFW window + swapchain on Linux (Wayland preferred,
+  with an automatic X11/XWayland fallback when the Wayland Vulkan surface extension is
+  unavailable, e.g. under RenderDoc) and Windows, or `--headless` offscreen rendering with
+  PNG screenshot and no display server (works with Mesa lavapipe for CI).
 - **Multithreading** — a small `JobSystem` thread pool (`parallelFor`) used for CPU culling and
   optional per-pass parallel command-buffer recording (`--single-threaded` disables both).
 - **Profiling & benchmarking** — GPU timestamp queries per pass and per frame, CPU frame time,

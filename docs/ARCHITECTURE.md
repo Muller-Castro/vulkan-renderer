@@ -35,8 +35,11 @@ layout/sets and frame-slot resources.
   or by default in debug builds. Logs the selected device, driver name/info and API version.
 - **`Window`** — GLFW wrapper (`GLFW_NO_API`), Wayland/X11/Windows surface creation, resize and
   scroll callbacks, plus a headless mode that never initializes GLFW and creates no surface.
-  If a capture layer hides surface extensions from GLFW's extension query, the wrapper falls
-  back to the current platform's surface extension names.
+  Wayland is preferred on Linux when GLFW selects it. If the Vulkan instance does not expose
+  `VK_KHR_wayland_surface` (for example under RenderDoc 1.45's capture layer, which hides
+  Wayland surface extensions), the wrapper reinitializes GLFW with X11/XWayland and logs the
+  fallback; if GLFW still cannot report surface extensions, it falls back to the current
+  platform's surface extension names.
 - **`Swapchain`** — format selection preferring sRGB, FIFO when vsync is on (or immediate/
   mailbox when off), per-swapchain-image render-finished semaphores, and out-of-date recovery.
 - **`GpuAllocator`** — VMA wrapper with named `Buffer`/`Image` structs, staging uploads,
