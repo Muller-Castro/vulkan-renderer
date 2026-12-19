@@ -1,0 +1,112 @@
+#include "test_framework.hpp"
+
+#include "gfx/render_graph.hpp"
+
+using BufferBarrier = RenderGraph::BufferBarrier;
+using ImageBarrier = RenderGraph::ImageBarrier;
+
+TEST_CASE(render_graph_orders_producer_before_consumer) {
+    RenderGraph graph;
+    const auto buffer = graph.importBuffer("indirect", reinterpret_cast<VkBuffer>(0x1), 256);
+
+    // Declared out of dependency order on purpose: consumer first, producer second.
+    graph.addGraphicsPass(
+            { "draw", {}, false, {}, {}, false, 1.0F, false, {} },
+            [&](RenderGraph::PassBuilder& builder) { builder.readBuffer(buffer, BufferUsage::IndirectRead); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+    graph.addComputePass(
+            "cull", [&](RenderGraph::PassBuilder& builder) { builder.writeBuffer(buffer, BufferUsage::StorageWrite); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+
+    graph.compile();
+    const auto& passes = graph.compiledPasses();
+    CHECK(passes.size() == 2);
+    CHECK(passes[0].name == "cull");
+    CHECK(passes[1].name == "draw");
+
+    // The consumer pass must synchronize the compute write against the indirect read.
+    CHECK(passes[1].bufferBarriers.size() == 1);
+    if (!passes[1].bufferBarriers.empty()) {
+        const BufferBarrier& barrier = passes[1].bufferBarriers.front();
+        CHECK(barrier.bufferIndex == buffer.index);
+        CHECK(barrier.srcStage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+        CHECK(barrier.srcAccess == VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        CHECK(barrier.dstStage == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT);
+        CHECK(barrier.dstAccess == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+    }
+}
+
+TEST_CASE(render_graph_transitions_transient_image_layouts) {
+    RenderGraph graph;
+    const ImageDesc desc{ VK_FORMAT_R16G16B16A16_SFLOAT, { 640, 360 },
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 1,
+        VK_SAMPLE_COUNT_1_BIT };
+    const auto hdr = graph.createImage("hdr", desc);
+
+    graph.addGraphicsPass(
+            { "pbr", { hdr }, true, {}, {}, false, 1.0F, false, {} }, [](RenderGraph::PassBuilder&) {},
+            [](VkCommandBuffer, const RenderGraph&) {});
+    graph.addGraphicsPass(
+            { "tonemap", {}, false, {}, {}, false, 1.0F, false, {} },
+            [&](RenderGraph::PassBuilder& builder) { builder.readImage(hdr, ImageUsage::Sampled); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+
+    graph.compile();
+    const auto& passes = graph.compiledPasses();
+    CHECK(passes.size() == 2);
+    CHECK(passes[0].name == "pbr");
+    CHECK(passes[1].name == "tonemap");
+
+    // First use of a transient: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL.
+    CHECK(passes[0].imageBarriers.size() == 1);
+    if (!passes[0].imageBarriers.empty()) {
+        const ImageBarrier& barrier = passes[0].imageBarriers.front();
+        CHECK(barrier.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+        CHECK(barrier.newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK(barrier.srcStage == VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+        CHECK(barrier.dstStage == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+        CHECK(barrier.dstAccess == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
+
+    // Sampled read: COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL.
+    CHECK(passes[1].imageBarriers.size() == 1);
+    if (!passes[1].imageBarriers.empty()) {
+        const ImageBarrier& barrier = passes[1].imageBarriers.front();
+        CHECK(barrier.oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK(barrier.newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        CHECK(barrier.srcStage == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+        CHECK(barrier.srcAccess == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        CHECK(barrier.dstStage == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        CHECK(barrier.dstAccess == VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+
+    CHECK(graph.transientImageCount() == 1);
+    CHECK(graph.transientRequestedBytes() > 0);
+}
+
+TEST_CASE(render_graph_transitions_present_image_final_layout) {
+    RenderGraph graph;
+    const auto swapchain = graph.importImage("swapchain", reinterpret_cast<VkImage>(0x2),
+            reinterpret_cast<VkImageView>(0x3), VK_FORMAT_B8G8R8A8_SRGB, { 1280, 720 }, VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+    graph.addGraphicsPass(
+            { "tonemap", { swapchain }, false, {}, {}, false, 1.0F, false, {} }, [](RenderGraph::PassBuilder&) {},
+            [](VkCommandBuffer, const RenderGraph&) {});
+
+    graph.compile();
+    const auto& passes = graph.compiledPasses();
+    CHECK(passes.size() == 1);
+    CHECK(passes[0].imageBarriers.size() == 1);
+    if (!passes[0].imageBarriers.empty()) {
+        CHECK(passes[0].imageBarriers.front().oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+        CHECK(passes[0].imageBarriers.front().newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    }
+    const auto& finalBarriers = graph.finalImageBarriers();
+    CHECK(finalBarriers.size() == 1);
+    if (!finalBarriers.empty()) {
+        CHECK(finalBarriers.front().oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK(finalBarriers.front().newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        CHECK(finalBarriers.front().dstStage == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
+    }
+}
