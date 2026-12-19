@@ -4,11 +4,13 @@
 #include "scene/scene.hpp"
 #include "util/log.hpp"
 #include "util/platform.hpp"
+#include "util/renderdoc.hpp"
 #include "util/vk_check.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <string>
 
 Application::Application(CliOptions options) : options_(std::move(options)) {}
@@ -28,6 +30,19 @@ int Application::run() {
     const uint32_t captureFrame = totalFrames > 0 ? totalFrames - 1 : 1U;
     const auto startTime = std::chrono::steady_clock::now();
     auto lastFrameTime = startTime;
+
+    RenderDocCapture renderDoc;
+    bool renderDocActive = false;
+    if (!options_.renderdoc.empty()) {
+        renderDocActive = renderDoc.init();
+        if (renderDocActive) {
+            renderDoc.setCapturePathTemplate(std::filesystem::absolute(options_.renderdoc).string());
+            util::info("RenderDoc in-app capture enabled (path template '{}')", options_.renderdoc);
+        } else {
+            util::warn("RenderDoc capture requested but the RenderDoc in-app API is not loaded; "
+                       "launch under renderdoccmd or the RenderDoc UI");
+        }
+    }
 
     BenchmarkRunner runner;
     if (benchmark) {
@@ -84,9 +99,20 @@ int Application::run() {
             updateInteractiveCamera(deltaSeconds);
         }
 
-        const bool capture = !options_.screenshot.empty() && frame == captureFrame;
-        const bool rendered =
-                renderer_->renderFrame(camera_, timeSeconds, capture, capture ? options_.screenshot : std::string());
+        const bool captureScreenshot = !options_.screenshot.empty() && frame == captureFrame;
+        const bool captureRenderDoc = renderDocActive && frame == captureFrame;
+        if (captureRenderDoc) {
+            renderDoc.beginFrame();
+        }
+        const bool rendered = renderer_->renderFrame(
+                camera_, timeSeconds, captureScreenshot, captureScreenshot ? options_.screenshot : std::string());
+        if (captureRenderDoc) {
+            renderDoc.endFrame();
+            if (rendered) {
+                const std::string capturePath = renderDoc.lastCapturePath();
+                util::info("RenderDoc capture written: {}", capturePath.empty() ? options_.renderdoc : capturePath);
+            }
+        }
         if (!rendered) {
             if (!options_.headless) {
                 swapchain_.recreate();
@@ -250,6 +276,9 @@ void Application::updateInteractiveCamera(float deltaSeconds) {
     if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
         camera_ = initialCamera_;
         resetOrbitFromCamera();
+    }
+    if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
     }
 
     const glm::vec3 offset(std::cos(orbitPitch_) * std::sin(orbitYaw_) * orbitDistance_,

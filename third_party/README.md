@@ -13,3 +13,7 @@ these files; update them with a clear vendoring commit noting the upstream versi
 
 GLFW 3.4 (zlib/libpng license) is not vendored; it is fetched by CMake `FetchContent`
 (pinned tag, with a `find_package(glfw3 3.4)` fallback). See `cmake/Dependencies.cmake`.
+
+The optional in-app RenderDoc capture helper (`src/util/renderdoc.cpp`) includes
+`renderdoc_app.h` from RenderDoc (v1.x, MIT license, `renderdoc/LICENSE.md`); it is used only
+when the renderer is launched under RenderDoc with `--renderdoc <path>`.

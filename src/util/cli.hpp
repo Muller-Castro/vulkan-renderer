@@ -23,6 +23,7 @@ struct CliOptions {
     std::string scene = "demo";
     std::string screenshot;
     std::string csv;
+    std::string renderdoc;
 };
 
 std::string cliUsage();
