@@ -7,9 +7,11 @@ find_program(DXC_EXECUTABLE
 
 if(DXC_EXECUTABLE)
     file(GLOB VR_SHADER_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/*.hlsl")
+    file(GLOB VR_SHADER_COMMON CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/common/*.hlsli")
     set(VR_SHADER_OUTPUTS)
     foreach(src IN LISTS VR_SHADER_SOURCES)
-        get_filename_component(stem "${src}" NAME_WE)
+        get_filename_component(filename "${src}" NAME)
+        string(REGEX REPLACE "\\.hlsl$" "" stem "${filename}")
         if(stem MATCHES "\\.vert$")
             set(profile vs_6_0)
         elseif(stem MATCHES "\\.frag$")
@@ -24,7 +26,7 @@ if(DXC_EXECUTABLE)
             OUTPUT "${out}"
             COMMAND ${DXC_EXECUTABLE} -T ${profile} -E main -spirv -fspv-target-env=vulkan1.3
                     -O3 -I "${CMAKE_SOURCE_DIR}/shaders" -Fo "${out}" "${src}"
-            DEPENDS "${src}" ${VR_SHADER_GLOB}
+            DEPENDS "${src}" ${VR_SHADER_COMMON}
             COMMENT "Compiling ${stem}.spv"
             VERBATIM
         )
