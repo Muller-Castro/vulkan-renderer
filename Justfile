@@ -31,9 +31,11 @@ screenshot *args: build
 
 # Run unit tests and a software-Vulkan (lavapipe) headless smoke test (Linux).
 smoke: build
+    #!/usr/bin/env bash
+    set -euo pipefail
     ctest --test-dir build --output-on-failure
-    icd=$$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1 || true)
-    if [ -n "$$icd" ]; then export VK_ICD_FILENAMES="$$icd"; fi
+    icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1 || true)
+    if [ -n "$icd" ]; then export VK_ICD_FILENAMES="$icd"; fi
     ./build/vulkan_renderer --headless --screenshot out-smoke.png --frames 2
 
 # Run the headless benchmark; extra arguments are forwarded.
