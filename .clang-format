@@ -37,6 +37,10 @@ SpacesInLineCommentPrefix:
 
 IncludeBlocks: Regroup
 IncludeCategories:
+  - Regex: ^<volk\.h>$
+    Priority: 5
+  - Regex: ^<vk_mem_alloc\.h>$
+    Priority: 6
   - Regex: ^"(app|core|gfx|jobs|math|profiling|renderer|scene|util)/.*"$
     Priority: 20
   - Regex: ^<third_party/.*>$
