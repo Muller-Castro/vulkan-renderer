@@ -61,10 +61,23 @@ void queryDeviceFeatures(VkPhysicalDevice device, DeviceFeatures& out) {
     vkGetPhysicalDeviceFeatures2(device, &out.features2);
 }
 
-bool supportsRequiredFeatures(const DeviceFeatures& f) {
-    return f.features2.features.shaderSampledImageArrayDynamicIndexing == VK_TRUE &&
-            f.features12.timelineSemaphore == VK_TRUE && f.features13.synchronization2 == VK_TRUE &&
-            f.features13.dynamicRendering == VK_TRUE;
+std::string missingRequiredFeatures(const DeviceFeatures& f) {
+    std::string missing;
+    const auto require = [&](const char* name, bool supported) {
+        if (!supported) {
+            if (!missing.empty()) {
+                missing += ", ";
+            }
+            missing += name;
+        }
+    };
+    require("shaderSampledImageArrayDynamicIndexing",
+            f.features2.features.shaderSampledImageArrayDynamicIndexing == VK_TRUE);
+    require("multiDrawIndirect", f.features2.features.multiDrawIndirect == VK_TRUE);
+    require("timelineSemaphore", f.features12.timelineSemaphore == VK_TRUE);
+    require("synchronization2", f.features13.synchronization2 == VK_TRUE);
+    require("dynamicRendering", f.features13.dynamicRendering == VK_TRUE);
+    return missing;
 }
 
 } // namespace
@@ -237,10 +250,9 @@ void VulkanContext::createDevice() {
 
         DeviceFeatures features;
         queryDeviceFeatures(devices[i], features);
-        if (!supportsRequiredFeatures(features)) {
-            if (!config_.deviceFilter.empty()) {
-                util::warn("Device {} ({}): missing required Vulkan 1.3 features, skipped", i, name);
-            }
+        const std::string missing = missingRequiredFeatures(features);
+        if (!missing.empty()) {
+            util::warn("Device {} ({}): missing required Vulkan features [{}], skipped", i, name, missing);
             continue;
         }
 
@@ -306,8 +318,9 @@ void VulkanContext::createDevice() {
         if (!filterMatchedAny) {
             util::fatal("No Vulkan physical device matches --device '{}'", config_.deviceFilter);
         }
-        util::fatal("No suitable Vulkan 1.3 device found (need discrete/integrated GPU or software driver with "
-                    "synchronization2, dynamic rendering, timeline semaphores, and graphics+compute queue)");
+        util::fatal("No suitable Vulkan 1.3 device found (need a graphics+compute queue with "
+                    "shaderSampledImageArrayDynamicIndexing, multiDrawIndirect, timelineSemaphore, "
+                    "synchronization2, and dynamicRendering)");
     }
 
     DeviceFeatures enabled;
@@ -315,7 +328,7 @@ void VulkanContext::createDevice() {
     queryDeviceFeatures(bestDevice, supported);
     enabled.features2.features.samplerAnisotropy = supported.features2.features.samplerAnisotropy;
     enabled.features2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
-    enabled.features2.features.multiDrawIndirect = VK_TRUE;
+    enabled.features2.features.multiDrawIndirect = supported.features2.features.multiDrawIndirect;
     enabled.features12.timelineSemaphore = VK_TRUE;
     enabled.features13.synchronization2 = VK_TRUE;
     enabled.features13.dynamicRendering = VK_TRUE;

@@ -315,6 +315,20 @@ void GpuAllocator::invalidateBuffer(const Buffer& buffer) const {
     }
 }
 
+GpuAllocator::MemoryStats GpuAllocator::memoryStats() const {
+    MemoryStats stats;
+    if (allocator_ == VK_NULL_HANDLE) {
+        return stats;
+    }
+    VmaTotalStatistics total{};
+    vmaCalculateStatistics(allocator_, &total);
+    stats.blockCount = total.total.statistics.blockCount;
+    stats.allocationCount = total.total.statistics.allocationCount;
+    stats.blockBytes = total.total.statistics.blockBytes;
+    stats.allocationBytes = total.total.statistics.allocationBytes;
+    return stats;
+}
+
 void GpuAllocator::submitImmediate(const std::function<void(VkCommandBuffer)>& record) {
     VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
     allocInfo.commandPool = commandPool_;

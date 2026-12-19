@@ -30,6 +30,13 @@ public:
         VkImageAspectFlags aspect = 0;
     };
 
+    struct MemoryStats {
+        uint64_t blockCount = 0;
+        uint64_t allocationCount = 0;
+        uint64_t blockBytes = 0;
+        uint64_t allocationBytes = 0;
+    };
+
     GpuAllocator() = default;
     ~GpuAllocator();
 
@@ -62,6 +69,9 @@ public:
     void submitImmediate(const std::function<void(VkCommandBuffer)>& record);
     void flushBuffer(const Buffer& buffer) const;
     void invalidateBuffer(const Buffer& buffer) const;
+
+    // VMA allocation/block totals; not thread-safe with concurrent allocations.
+    MemoryStats memoryStats() const;
 
 private:
     void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,

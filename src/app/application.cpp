@@ -145,6 +145,10 @@ int Application::run() {
             for (const Renderer::PassTiming& timing : stats.passTimings) {
                 util::info("    {:<18} {:7.3f} ms", timing.name, timing.milliseconds);
             }
+            const GpuAllocator::MemoryStats memory = allocator_.memoryStats();
+            util::info("    gpu memory: {:.2f} MiB allocated in {} allocations ({:.2f} MiB reserved in {} blocks)",
+                    static_cast<double>(memory.allocationBytes) / (1024.0 * 1024.0), memory.allocationCount,
+                    static_cast<double>(memory.blockBytes) / (1024.0 * 1024.0), memory.blockCount);
         }
         ++frame;
     }
