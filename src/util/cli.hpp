@@ -24,6 +24,7 @@ struct CliOptions {
     std::string screenshot;
     std::string csv;
     std::string renderdoc;
+    std::string pipelineCache;
 };
 
 std::string cliUsage();

@@ -3,6 +3,7 @@
 #include <volk.h>
 
 #include "core/gpu_allocator.hpp"
+#include "core/pipeline_cache.hpp"
 #include "gfx/gpu_timer.hpp"
 #include "gfx/render_graph.hpp"
 #include "gfx/transient_pool.hpp"
@@ -123,6 +124,7 @@ private:
     VulkanContext* context_ = nullptr;
     GpuAllocator* allocator_ = nullptr;
     Swapchain* swapchain_ = nullptr;
+    PipelineCache pipelineCache_;
     CliOptions options_;
     Scene scene_;
     std::unique_ptr<JobSystem> jobs_;

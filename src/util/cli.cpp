@@ -65,6 +65,7 @@ Options:
   --warmup <n>              Benchmark warmup frames (default 30)
   --csv <path>              Write benchmark per-frame CSV (implies no CSV when omitted)
   --renderdoc <path>        Capture the rendered frame via RenderDoc's in-app API (launch under RenderDoc)
+  --pipeline-cache <path>   Persist the Vulkan pipeline cache to disk between runs
   --stats                   Print per-frame CPU/GPU timing and culling stats
   --vsync <on|off>          Toggle vsync (windowed mode; default on)
   --no-vsync                Alias for --vsync off
@@ -156,7 +157,7 @@ bool tryParseArguments(int argc, const char* const* argv, CliOptions& options, s
             }
             options.instances = parsed;
         } else if (arg == "--device" || arg == "--scene" || arg == "--screenshot" || arg == "--csv" ||
-                arg == "--renderdoc") {
+                arg == "--renderdoc" || arg == "--pipeline-cache") {
             std::string_view value;
             if (!needValue(i, arg, value)) {
                 return false;
@@ -169,8 +170,10 @@ bool tryParseArguments(int argc, const char* const* argv, CliOptions& options, s
                 options.screenshot = std::string(value);
             } else if (arg == "--csv") {
                 options.csv = std::string(value);
-            } else {
+            } else if (arg == "--renderdoc") {
                 options.renderdoc = std::string(value);
+            } else {
+                options.pipelineCache = std::string(value);
             }
         } else if (isFlag(arg)) {
             error = std::format("Unknown option '{}'", arg);

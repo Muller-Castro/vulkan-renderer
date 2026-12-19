@@ -110,8 +110,13 @@ void Renderer::init(Config config) {
             : VK_FILTER_NEAREST;
     shadowSampler_ = createSampler(shadowFilter, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
+    pipelineCache_.init(*context_, options_.pipelineCache);
     createDescriptorLayouts();
+    const auto pipelineStart = std::chrono::steady_clock::now();
     createPipelines();
+    const double pipelineMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pipelineStart).count();
+    util::info("Pipelines created in {:.2f} ms", pipelineMs);
     createFrameSlots();
 
     if (swapchain_ == nullptr) {
@@ -149,6 +154,7 @@ void Renderer::shutdown() {
     destroyPipeline(meshCullPipeline_);
     destroyPipeline(buildIndirectPipeline_);
     destroyPipeline(lightCullPipeline_);
+    pipelineCache_.shutdown();
 
     auto destroyPipelineLayout = [&](VkPipelineLayout& layout) {
         if (layout != VK_NULL_HANDLE) {
@@ -345,8 +351,14 @@ void Renderer::createDescriptorLayouts() {
 
 void Renderer::createPipelines() {
     const VkDevice device = context_->device();
+    const VkPipelineCache cache = pipelineCache_.handle();
     const VkVertexInputBindingDescription binding = vertexBinding();
     const auto attributes = vertexAttributes();
+
+    auto createGraphics = [&](GraphicsPipelineDesc desc) {
+        desc.pipelineCache = cache;
+        return createGraphicsPipeline(device, desc);
+    };
 
     auto destroyModule = [&](VkShaderModule& module) {
         if (module != VK_NULL_HANDLE) {
@@ -375,12 +387,12 @@ void Renderer::createPipelines() {
         depthDesc.depthBias = true;
         depthDesc.depthBiasConstant = 1.25F;
         depthDesc.depthBiasSlope = 1.75F;
-        shadowPipeline_ = createGraphicsPipeline(device, depthDesc);
+        shadowPipeline_ = createGraphics(depthDesc);
 
         depthDesc.depthBias = false;
         depthDesc.depthBiasConstant = 0.0F;
         depthDesc.depthBiasSlope = 0.0F;
-        prepassPipeline_ = createGraphicsPipeline(device, depthDesc);
+        prepassPipeline_ = createGraphics(depthDesc);
         destroyModule(vert);
     }
 
@@ -404,11 +416,11 @@ void Renderer::createPipelines() {
         forwardDesc.depthWrite = false;
         forwardDesc.depthCompareOp = VK_COMPARE_OP_EQUAL;
         forwardDesc.cullMode = VK_CULL_MODE_NONE;
-        forwardWithPrepassPipeline_ = createGraphicsPipeline(device, forwardDesc);
+        forwardWithPrepassPipeline_ = createGraphics(forwardDesc);
 
         forwardDesc.depthWrite = true;
         forwardDesc.depthCompareOp = VK_COMPARE_OP_LESS;
-        forwardNoPrepassPipeline_ = createGraphicsPipeline(device, forwardDesc);
+        forwardNoPrepassPipeline_ = createGraphics(forwardDesc);
         destroyModule(vert);
         destroyModule(frag);
     }
@@ -429,13 +441,13 @@ void Renderer::createPipelines() {
         postDesc.cullMode = VK_CULL_MODE_NONE;
 
         postDesc.fragmentShader = bloomDownFrag;
-        bloomDownPipeline_ = createGraphicsPipeline(device, postDesc);
+        bloomDownPipeline_ = createGraphics(postDesc);
         postDesc.fragmentShader = bloomUpFrag;
-        bloomUpPipeline_ = createGraphicsPipeline(device, postDesc);
+        bloomUpPipeline_ = createGraphics(postDesc);
 
         postDesc.fragmentShader = tonemapFrag;
         postDesc.colorFormats = &targetFormat_;
-        tonemapPipeline_ = createGraphicsPipeline(device, postDesc);
+        tonemapPipeline_ = createGraphics(postDesc);
 
         destroyModule(vert);
         destroyModule(bloomDownFrag);
@@ -446,15 +458,15 @@ void Renderer::createPipelines() {
     // Compute pipelines.
     {
         VkShaderModule meshCullShader = loadShaderModule(device, "mesh_cull.comp.spv");
-        meshCullPipeline_ = createComputePipeline(device, meshCullPipelineLayout_, meshCullShader);
+        meshCullPipeline_ = createComputePipeline(device, meshCullPipelineLayout_, meshCullShader, cache);
         destroyModule(meshCullShader);
 
         VkShaderModule buildIndirectShader = loadShaderModule(device, "build_indirect.comp.spv");
-        buildIndirectPipeline_ = createComputePipeline(device, meshCullPipelineLayout_, buildIndirectShader);
+        buildIndirectPipeline_ = createComputePipeline(device, meshCullPipelineLayout_, buildIndirectShader, cache);
         destroyModule(buildIndirectShader);
 
         VkShaderModule lightCullShader = loadShaderModule(device, "light_cull.comp.spv");
-        lightCullPipeline_ = createComputePipeline(device, lightCullPipelineLayout_, lightCullShader);
+        lightCullPipeline_ = createComputePipeline(device, lightCullPipelineLayout_, lightCullShader, cache);
         destroyModule(lightCullShader);
     }
 }

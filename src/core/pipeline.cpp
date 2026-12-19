@@ -115,11 +115,12 @@ VkPipeline createGraphicsPipeline(VkDevice device, const GraphicsPipelineDesc& d
     pipelineInfo.layout = desc.layout;
 
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VK_CHECK(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline));
+    VK_CHECK(vkCreateGraphicsPipelines(device, desc.pipelineCache, 1, &pipelineInfo, nullptr, &pipeline));
     return pipeline;
 }
 
-VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, VkShaderModule shader) {
+VkPipeline createComputePipeline(
+        VkDevice device, VkPipelineLayout layout, VkShaderModule shader, VkPipelineCache pipelineCache) {
     VkComputePipelineCreateInfo pipelineInfo{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
     pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -127,7 +128,7 @@ VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, VkSha
     pipelineInfo.stage.pName = "main";
     pipelineInfo.layout = layout;
     VkPipeline pipeline = VK_NULL_HANDLE;
-    VK_CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline));
+    VK_CHECK(vkCreateComputePipelines(device, pipelineCache, 1, &pipelineInfo, nullptr, &pipeline));
     return pipeline;
 }
 

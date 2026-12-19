@@ -28,10 +28,12 @@ struct GraphicsPipelineDesc {
     float depthBiasConstant = 0.0F;
     float depthBiasSlope = 0.0F;
     bool additiveBlend = false;
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
 };
 
 VkPipeline createGraphicsPipeline(VkDevice device, const GraphicsPipelineDesc& desc);
-VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, VkShaderModule shader);
+VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, VkShaderModule shader,
+        VkPipelineCache pipelineCache = VK_NULL_HANDLE);
 
 VkDescriptorSetLayout createDescriptorSetLayout(
         VkDevice device, std::span<const VkDescriptorSetLayoutBinding> bindings);
