@@ -15,6 +15,6 @@ float4 main(VSInput input, uint instanceId : SV_InstanceID) : SV_POSITION {
     uint resolved = (push.mode == 0u) ? instanceId : visibleInstances[instanceId];
     InstanceData instance = instances[resolved];
     float4 worldPosition = mul(instance.model, float4(input.position, 1.0));
-    float4x4 viewProjection = (push.mode == 0u) ? frame.lightViewProjection : frame.viewProjection;
+    float4x4 viewProjection = (push.mode == 1u) ? frame.viewProjection : frame.lightViewProjection;
     return mul(viewProjection, worldPosition);
 }

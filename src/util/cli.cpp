@@ -70,10 +70,11 @@ Options:
   --vsync <on|off>          Toggle vsync (windowed mode; default on)
   --no-vsync                Alias for --vsync off
   --device <name|index>     Select a Vulkan physical device by name substring or index
-  --scene <name>            Scene preset (default: demo)
+  --scene <name>            Scene preset: demo (default) or wide
   --instances <n>           Override the scene's instance count (GPU culling benchmark)
   --validation              Enable Vulkan validation layers
   --no-gpu-cull             Use CPU frustum culling and regular draws instead of GPU culling
+  --no-shadow-cull          Disable shadow-caster culling (shadow pass draws all instances)
   --no-depth-prepass        Skip the depth pre-pass
   --no-bloom                Skip the bloom pass
   --single-threaded         Record command buffers on one thread
@@ -107,6 +108,8 @@ bool tryParseArguments(int argc, const char* const* argv, CliOptions& options, s
             options.vsync = false;
         } else if (arg == "--no-gpu-cull") {
             options.gpuCull = false;
+        } else if (arg == "--no-shadow-cull") {
+            options.shadowCull = false;
         } else if (arg == "--no-depth-prepass") {
             options.depthPrepass = false;
         } else if (arg == "--no-bloom") {

@@ -71,7 +71,7 @@ void Renderer::init(Config config) {
     const uint32_t workers = options_.singleThreaded ? 0U : std::max(1U, std::thread::hardware_concurrency());
     jobs_ = std::make_unique<JobSystem>(workers);
 
-    shadowFit_ = fitDirectionalShadowMap(scene_.lightDirection, scene_.bounds, kShadowMapSize);
+    shadowFit_ = fitDirectionalShadowMap(scene_.lightDirection, scene_.shadowBounds, kShadowMapSize);
 
     if (swapchain_ != nullptr) {
         targetFormat_ = swapchain_->format();
@@ -153,6 +153,7 @@ void Renderer::shutdown() {
     destroyPipeline(tonemapPipeline_);
     destroyPipeline(meshCullPipeline_);
     destroyPipeline(buildIndirectPipeline_);
+    destroyPipeline(shadowCullPipeline_);
     destroyPipeline(lightCullPipeline_);
     pipelineCache_.shutdown();
 
@@ -465,6 +466,10 @@ void Renderer::createPipelines() {
         buildIndirectPipeline_ = createComputePipeline(device, meshCullPipelineLayout_, buildIndirectShader, cache);
         destroyModule(buildIndirectShader);
 
+        VkShaderModule shadowCullShader = loadShaderModule(device, "shadow_cull.comp.spv");
+        shadowCullPipeline_ = createComputePipeline(device, meshCullPipelineLayout_, shadowCullShader, cache);
+        destroyModule(shadowCullShader);
+
         VkShaderModule lightCullShader = loadShaderModule(device, "light_cull.comp.spv");
         lightCullPipeline_ = createComputePipeline(device, lightCullPipelineLayout_, lightCullShader, cache);
         destroyModule(lightCullShader);
@@ -549,12 +554,19 @@ void Renderer::destroySlotBuffers(FrameSlot& slot) {
     allocator_->destroyBuffer(slot.indirect);
     allocator_->destroyBuffer(slot.meshCounters);
     allocator_->destroyBuffer(slot.cullStats);
+    allocator_->destroyBuffer(slot.shadowVisibleInstances);
+    allocator_->destroyBuffer(slot.shadowIndirect);
+    allocator_->destroyBuffer(slot.shadowMeshCounters);
+    allocator_->destroyBuffer(slot.shadowCullStats);
     allocator_->destroyBuffer(slot.tileCounts);
     allocator_->destroyBuffer(slot.tileIndices);
     slot.uboMapped = nullptr;
     slot.visibleMapped = nullptr;
     slot.indirectMapped = nullptr;
     slot.statsMapped = nullptr;
+    slot.shadowVisibleMapped = nullptr;
+    slot.shadowIndirectMapped = nullptr;
+    slot.shadowStatsMapped = nullptr;
 }
 
 void Renderer::createFrameSlots() {
@@ -630,6 +642,24 @@ void Renderer::createFrameSlots() {
                 VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, true);
         slot.statsMapped = static_cast<uint32_t*>(slot.cullStats.mapped);
 
+        slot.shadowVisibleInstances =
+                allocator_->createHostBuffer(static_cast<VkDeviceSize>(std::max(instanceCount_, 1U)) * sizeof(uint32_t),
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        slot.shadowVisibleMapped = static_cast<uint32_t*>(slot.shadowVisibleInstances.mapped);
+
+        slot.shadowIndirect = allocator_->createHostBuffer(
+                static_cast<VkDeviceSize>(std::max(meshCount_, 1U)) * sizeof(VkDrawIndexedIndirectCommand),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, true);
+        slot.shadowIndirectMapped = static_cast<VkDrawIndexedIndirectCommand*>(slot.shadowIndirect.mapped);
+
+        slot.shadowMeshCounters =
+                allocator_->createBuffer(static_cast<VkDeviceSize>(std::max(meshCount_, 1U)) * sizeof(uint32_t),
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO);
+        slot.shadowCullStats = allocator_->createBuffer(2 * sizeof(uint32_t),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, true);
+        slot.shadowStatsMapped = static_cast<uint32_t*>(slot.shadowCullStats.mapped);
+
         createSlotTileBuffers(slot, targetExtent_);
     }
 }
@@ -686,6 +716,12 @@ void Renderer::collectTimerResults(FrameSlot& slot) {
     stats_.cpuFrameMs = slot.pendingCpuFrameMs;
     allocator_->invalidateBuffer(slot.cullStats);
     stats_.visibleInstances = slot.statsMapped != nullptr ? slot.statsMapped[0] : 0;
+    if (options_.shadowCull) {
+        allocator_->invalidateBuffer(slot.shadowCullStats);
+        stats_.shadowVisibleInstances = slot.shadowStatsMapped != nullptr ? slot.shadowStatsMapped[0] : 0;
+    } else {
+        stats_.shadowVisibleInstances = instanceCount_;
+    }
     stats_.totalInstances = instanceCount_;
     stats_.transientRequestedBytes = slot.graph.transientRequestedBytes();
     stats_.transientPooledBytes = slot.transientPool.pooledBytes();
@@ -746,27 +782,40 @@ void Renderer::writeImageArrayDescriptor(
     vkUpdateDescriptorSets(context_->device(), 1, &write, 0, nullptr);
 }
 
-void Renderer::cpuCullInstances(FrameSlot& slot, const Frustum& frustum) {
+void Renderer::cpuCullInstances(
+        FrameSlot& slot, const Frustum& frustum, const Frustum& shadowFrustum, bool shadowCull) {
     const uint32_t count = instanceCount_;
     std::vector<uint8_t> visible(count, 0);
+    std::vector<uint8_t> shadowVisible(shadowCull ? count : 0, 0);
     jobs_->parallelFor(count, 128, [&](uint32_t index) {
         const InstanceData& instance = scene_.instances[index];
-        visible[index] = frustum.intersectsSphere(glm::vec3(instance.bounds), instance.bounds.w) ? 1 : 0;
+        const glm::vec3 center(instance.bounds);
+        visible[index] = frustum.intersectsSphere(center, instance.bounds.w) ? 1 : 0;
+        if (shadowCull) {
+            shadowVisible[index] = shadowFrustum.intersectsSphere(center, instance.bounds.w) ? 1 : 0;
+        }
     });
 
     std::vector<uint32_t> meshVisible(meshCount_, 0);
+    std::vector<uint32_t> shadowMeshVisible(shadowCull ? meshCount_ : 0, 0);
     for (uint32_t i = 0; i < count; ++i) {
-        if (visible[i] == 0) {
-            continue;
-        }
         const InstanceData& instance = scene_.instances[i];
         const MeshInfo& mesh = scene_.meshes[instance.meshIndex];
-        const uint32_t slotIndex = meshVisible[instance.meshIndex]++;
-        if (slotIndex < mesh.instanceCount) {
-            slot.visibleMapped[mesh.firstInstance + slotIndex] = i;
+        if (visible[i] != 0) {
+            const uint32_t slotIndex = meshVisible[instance.meshIndex]++;
+            if (slotIndex < mesh.instanceCount) {
+                slot.visibleMapped[mesh.firstInstance + slotIndex] = i;
+            }
+        }
+        if (shadowCull && shadowVisible[i] != 0) {
+            const uint32_t slotIndex = shadowMeshVisible[instance.meshIndex]++;
+            if (slotIndex < mesh.instanceCount) {
+                slot.shadowVisibleMapped[mesh.firstInstance + slotIndex] = i;
+            }
         }
     }
     uint32_t totalVisible = 0;
+    uint32_t totalShadowVisible = 0;
     for (uint32_t m = 0; m < meshCount_; ++m) {
         const MeshInfo& mesh = scene_.meshes[m];
         const uint32_t visibleCount = std::min(meshVisible[m], mesh.instanceCount);
@@ -777,12 +826,30 @@ void Renderer::cpuCullInstances(FrameSlot& slot, const Frustum& frustum) {
         command.firstIndex = mesh.firstIndex;
         command.vertexOffset = 0;
         command.firstInstance = mesh.firstInstance;
+
+        if (shadowCull) {
+            const uint32_t shadowVisibleCount = std::min(shadowMeshVisible[m], mesh.instanceCount);
+            totalShadowVisible += shadowVisibleCount;
+            VkDrawIndexedIndirectCommand& shadowCommand = slot.shadowIndirectMapped[m];
+            shadowCommand.indexCount = mesh.indexCount;
+            shadowCommand.instanceCount = shadowVisibleCount;
+            shadowCommand.firstIndex = mesh.firstIndex;
+            shadowCommand.vertexOffset = 0;
+            shadowCommand.firstInstance = mesh.firstInstance;
+        }
     }
     slot.statsMapped[0] = totalVisible;
     slot.statsMapped[1] = count;
     allocator_->flushBuffer(slot.visibleInstances);
     allocator_->flushBuffer(slot.indirect);
     allocator_->flushBuffer(slot.cullStats);
+    if (shadowCull) {
+        slot.shadowStatsMapped[0] = totalShadowVisible;
+        slot.shadowStatsMapped[1] = count;
+        allocator_->flushBuffer(slot.shadowVisibleInstances);
+        allocator_->flushBuffer(slot.shadowIndirect);
+        allocator_->flushBuffer(slot.shadowCullStats);
+    }
 }
 
 bool Renderer::renderFrame(
@@ -834,9 +901,10 @@ bool Renderer::renderFrame(
     const glm::mat4 viewProjection = frameCamera.viewProjection();
     const glm::mat4 projection = frameCamera.projection();
     const Frustum frustum = Frustum::fromViewProjection(viewProjection);
+    const Frustum shadowFrustum = Frustum::fromViewProjection(shadowFit_.lightViewProjection);
 
     if (!options_.gpuCull) {
-        cpuCullInstances(slot, frustum);
+        cpuCullInstances(slot, frustum, shadowFrustum, options_.shadowCull);
     }
 
     const uint32_t tilesX = (targetExtent_.width + kTileSize - 1) / kTileSize;
@@ -861,6 +929,7 @@ bool Renderer::renderFrame(
     uniforms.cullParams = { std::abs(projection[1][1]), 0.0F, 0.0F, 0.0F };
     for (size_t i = 0; i < 6; ++i) {
         uniforms.frustumPlanes[i] = frustum.planes[i];
+        uniforms.shadowFrustumPlanes[i] = shadowFrustum.planes[i];
     }
     std::memcpy(slot.uboMapped, &uniforms, sizeof(uniforms));
     allocator_->flushBuffer(slot.frameUbo);
@@ -880,8 +949,16 @@ bool Renderer::renderFrame(
             graph.importBuffer("materials", materialBuffer_.handle, scene_.materials.size() * sizeof(MaterialData));
     const auto lightsH = graph.importBuffer("lights", lightBuffer_.handle, lightCount_ * sizeof(PointLight));
     const auto meshInfosH = graph.importBuffer("mesh_infos", meshInfoBuffer_.handle, meshCount_ * sizeof(MeshInfo));
+    const auto shadowDirectH = graph.importBuffer(
+            "shadow_direct_indirect", shadowIndirectBuffer_.handle, meshCount_ * sizeof(VkDrawIndexedIndirectCommand));
+    const auto shadowVisibleH = graph.importBuffer(
+            "shadow_visible_instances", slot.shadowVisibleInstances.handle, instanceCount_ * sizeof(uint32_t));
     const auto shadowIndirectH = graph.importBuffer(
-            "shadow_indirect", shadowIndirectBuffer_.handle, meshCount_ * sizeof(VkDrawIndexedIndirectCommand));
+            "shadow_indirect", slot.shadowIndirect.handle, meshCount_ * sizeof(VkDrawIndexedIndirectCommand));
+    const auto shadowMeshCountersH =
+            graph.importBuffer("shadow_mesh_counters", slot.shadowMeshCounters.handle, meshCount_ * sizeof(uint32_t));
+    const auto shadowCullStatsH =
+            graph.importBuffer("shadow_cull_stats", slot.shadowCullStats.handle, 2 * sizeof(uint32_t));
     const auto vertexH = graph.importBuffer("vertices", vertexBuffer_.handle, scene_.vertices.size() * sizeof(Vertex));
     const auto indexH = graph.importBuffer("indices", indexBuffer_.handle, scene_.indices.size() * sizeof(uint32_t));
     const auto visibleH =
@@ -903,49 +980,17 @@ bool Renderer::renderFrame(
     const auto hdrH = graph.createImage("hdr_color", hdrDesc);
     const auto depthH = graph.createImage("depth_buffer", depthDesc);
 
-    // 1) Directional shadow map pass.
-    {
-        RenderGraph::GraphicsPassDesc desc;
-        desc.name = "shadow_pass";
-        desc.depthAttachment = shadowH;
-        desc.clearDepth = true;
-        desc.clearDepthValue = 1.0F;
-        desc.renderArea = { kShadowMapSize, kShadowMapSize };
-        graph.addGraphicsPass(
-                desc,
-                [&](RenderGraph::PassBuilder& builder) {
-                    builder.readBuffer(uboH, BufferUsage::UniformRead, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
-                    builder.readBuffer(instancesH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
-                    builder.readBuffer(vertexH, BufferUsage::VertexRead);
-                    builder.readBuffer(indexH, BufferUsage::IndexRead);
-                    builder.readBuffer(shadowIndirectH, BufferUsage::IndirectRead);
-                },
-                [&](VkCommandBuffer cmd, const RenderGraph&) {
-                    VkDescriptorSet set = allocateDescriptorSet(slot, geometrySetLayout_);
-                    writeBufferDescriptor(set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slot.frameUbo.handle);
-                    writeBufferDescriptor(set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, instanceBuffer_.handle);
-                    writeBufferDescriptor(set, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.visibleInstances.handle);
-                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
-                    vkCmdBindDescriptorSets(
-                            cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depthPipelineLayout_, 0, 1, &set, 0, nullptr);
-                    const uint32_t mode = 0;
-                    vkCmdPushConstants(cmd, depthPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(mode), &mode);
-                    const VkBuffer vertexBuffer = vertexBuffer_.handle;
-                    const VkDeviceSize offset = 0;
-                    vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer, &offset);
-                    vkCmdBindIndexBuffer(cmd, indexBuffer_.handle, 0, VK_INDEX_TYPE_UINT32);
-                    vkCmdDrawIndexedIndirect(
-                            cmd, shadowIndirectBuffer_.handle, 0, meshCount_, sizeof(VkDrawIndexedIndirectCommand));
-                });
-    }
-
-    // 2) Reset per-frame GPU culling/light-grid buffers.
+    // 1) Reset per-frame GPU culling/light-grid buffers.
     graph.addComputePass(
             "reset_buffers",
             [&](RenderGraph::PassBuilder& builder) {
                 if (options_.gpuCull) {
                     builder.writeBuffer(meshCountersH, BufferUsage::TransferDst);
                     builder.writeBuffer(cullStatsH, BufferUsage::TransferDst);
+                    if (options_.shadowCull) {
+                        builder.writeBuffer(shadowMeshCountersH, BufferUsage::TransferDst);
+                        builder.writeBuffer(shadowCullStatsH, BufferUsage::TransferDst);
+                    }
                 }
                 builder.writeBuffer(tileCountsH, BufferUsage::TransferDst);
             },
@@ -954,12 +999,17 @@ bool Renderer::renderFrame(
                     vkCmdFillBuffer(cmd, slot.meshCounters.handle, 0,
                             static_cast<VkDeviceSize>(meshCount_) * sizeof(uint32_t), 0);
                     vkCmdFillBuffer(cmd, slot.cullStats.handle, 0, 2 * sizeof(uint32_t), 0);
+                    if (options_.shadowCull) {
+                        vkCmdFillBuffer(cmd, slot.shadowMeshCounters.handle, 0,
+                                static_cast<VkDeviceSize>(meshCount_) * sizeof(uint32_t), 0);
+                        vkCmdFillBuffer(cmd, slot.shadowCullStats.handle, 0, 2 * sizeof(uint32_t), 0);
+                    }
                 }
                 vkCmdFillBuffer(
                         cmd, slot.tileCounts.handle, 0, static_cast<VkDeviceSize>(tileCount) * sizeof(uint32_t), 0);
             });
 
-    // 3) GPU mesh culling + indirect command generation.
+    // 2) GPU mesh culling + indirect command generation (camera frustum).
     if (options_.gpuCull) {
         graph.addComputePass(
                 "mesh_cull",
@@ -1007,9 +1057,115 @@ bool Renderer::renderFrame(
                             cmd, VK_PIPELINE_BIND_POINT_COMPUTE, meshCullPipelineLayout_, 0, 1, &set, 0, nullptr);
                     vkCmdDispatch(cmd, (meshCount_ + 63) / 64, 1, 1);
                 });
+
+        // 3) GPU shadow-caster culling + shadow indirect commands (light frustum).
+        if (options_.shadowCull) {
+            graph.addComputePass(
+                    "shadow_cull",
+                    [&](RenderGraph::PassBuilder& builder) {
+                        builder.readBuffer(uboH, BufferUsage::UniformRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.readBuffer(
+                                instancesH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.readBuffer(
+                                meshInfosH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.writeBuffer(
+                                shadowVisibleH, BufferUsage::StorageWrite, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.writeBuffer(
+                                shadowMeshCountersH, BufferUsage::StorageWrite, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.writeBuffer(
+                                shadowCullStatsH, BufferUsage::StorageWrite, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                    },
+                    [&](VkCommandBuffer cmd, const RenderGraph&) {
+                        VkDescriptorSet set = allocateDescriptorSet(slot, meshCullSetLayout_);
+                        writeBufferDescriptor(set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slot.frameUbo.handle);
+                        writeBufferDescriptor(set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, instanceBuffer_.handle);
+                        writeBufferDescriptor(set, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, meshInfoBuffer_.handle);
+                        writeBufferDescriptor(
+                                set, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowVisibleInstances.handle);
+                        writeBufferDescriptor(
+                                set, 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowMeshCounters.handle);
+                        writeBufferDescriptor(set, 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowCullStats.handle);
+                        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowCullPipeline_);
+                        vkCmdBindDescriptorSets(
+                                cmd, VK_PIPELINE_BIND_POINT_COMPUTE, meshCullPipelineLayout_, 0, 1, &set, 0, nullptr);
+                        vkCmdDispatch(cmd, (instanceCount_ + 63) / 64, 1, 1);
+                    });
+
+            graph.addComputePass(
+                    "build_shadow_indirect",
+                    [&](RenderGraph::PassBuilder& builder) {
+                        builder.readBuffer(uboH, BufferUsage::UniformRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.readBuffer(
+                                meshInfosH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.readBuffer(
+                                shadowMeshCountersH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                        builder.writeBuffer(
+                                shadowIndirectH, BufferUsage::StorageWrite, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                    },
+                    [&](VkCommandBuffer cmd, const RenderGraph&) {
+                        VkDescriptorSet set = allocateDescriptorSet(slot, meshCullSetLayout_);
+                        writeBufferDescriptor(set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slot.frameUbo.handle);
+                        writeBufferDescriptor(set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, meshInfoBuffer_.handle);
+                        writeBufferDescriptor(
+                                set, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowMeshCounters.handle);
+                        writeBufferDescriptor(set, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowIndirect.handle);
+                        writeBufferDescriptor(
+                                set, 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowMeshCounters.handle);
+                        writeBufferDescriptor(set, 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slot.shadowCullStats.handle);
+                        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, buildIndirectPipeline_);
+                        vkCmdBindDescriptorSets(
+                                cmd, VK_PIPELINE_BIND_POINT_COMPUTE, meshCullPipelineLayout_, 0, 1, &set, 0, nullptr);
+                        vkCmdDispatch(cmd, (meshCount_ + 63) / 64, 1, 1);
+                    });
+        }
     }
 
-    // 4) Forward+ tile light culling compute.
+    // 4) Directional shadow map pass.
+    {
+        const bool cullShadowCasters = options_.shadowCull;
+        RenderGraph::GraphicsPassDesc desc;
+        desc.name = "shadow_pass";
+        desc.depthAttachment = shadowH;
+        desc.clearDepth = true;
+        desc.clearDepthValue = 1.0F;
+        desc.renderArea = { kShadowMapSize, kShadowMapSize };
+        graph.addGraphicsPass(
+                desc,
+                [&, cullShadowCasters](RenderGraph::PassBuilder& builder) {
+                    builder.readBuffer(uboH, BufferUsage::UniformRead, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+                    builder.readBuffer(instancesH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+                    if (cullShadowCasters) {
+                        builder.readBuffer(
+                                shadowVisibleH, BufferUsage::StorageRead, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+                        builder.readBuffer(shadowIndirectH, BufferUsage::IndirectRead);
+                    } else {
+                        builder.readBuffer(shadowDirectH, BufferUsage::IndirectRead);
+                    }
+                    builder.readBuffer(vertexH, BufferUsage::VertexRead);
+                    builder.readBuffer(indexH, BufferUsage::IndexRead);
+                },
+                [&, cullShadowCasters](VkCommandBuffer cmd, const RenderGraph&) {
+                    VkDescriptorSet set = allocateDescriptorSet(slot, geometrySetLayout_);
+                    writeBufferDescriptor(set, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slot.frameUbo.handle);
+                    writeBufferDescriptor(set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, instanceBuffer_.handle);
+                    writeBufferDescriptor(set, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            cullShadowCasters ? slot.shadowVisibleInstances.handle : slot.visibleInstances.handle);
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
+                    vkCmdBindDescriptorSets(
+                            cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depthPipelineLayout_, 0, 1, &set, 0, nullptr);
+                    const uint32_t mode = cullShadowCasters ? 2u : 0u;
+                    vkCmdPushConstants(cmd, depthPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(mode), &mode);
+                    const VkBuffer vertexBuffer = vertexBuffer_.handle;
+                    const VkDeviceSize offset = 0;
+                    vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer, &offset);
+                    vkCmdBindIndexBuffer(cmd, indexBuffer_.handle, 0, VK_INDEX_TYPE_UINT32);
+                    const VkBuffer indirectBuffer =
+                            cullShadowCasters ? slot.shadowIndirect.handle : shadowIndirectBuffer_.handle;
+                    vkCmdDrawIndexedIndirect(cmd, indirectBuffer, 0, meshCount_, sizeof(VkDrawIndexedIndirectCommand));
+                });
+    }
+
+    // 5) Forward+ tile light culling compute.
     graph.addComputePass(
             "light_cull",
             [&](RenderGraph::PassBuilder& builder) {
@@ -1030,7 +1186,7 @@ bool Renderer::renderFrame(
                 vkCmdDispatch(cmd, tileCount, 1, 1);
             });
 
-    // 5) Depth pre-pass.
+    // 6) Depth pre-pass.
     if (options_.depthPrepass) {
         RenderGraph::GraphicsPassDesc desc;
         desc.name = "depth_prepass";
@@ -1066,7 +1222,7 @@ bool Renderer::renderFrame(
                 });
     }
 
-    // 6) Forward PBR pass (HDR).
+    // 7) Forward PBR pass (HDR).
     {
         RenderGraph::GraphicsPassDesc desc;
         desc.name = "forward_pbr";
@@ -1131,7 +1287,7 @@ bool Renderer::renderFrame(
                 });
     }
 
-    // 7) Bloom chain (downsample then upsample).
+    // 8) Bloom chain (downsample then upsample).
     RenderGraph::ImageHandle bloomResult{};
     if (options_.bloom) {
         std::array<RenderGraph::ImageHandle, kBloomMipCount> down{};
@@ -1221,7 +1377,7 @@ bool Renderer::renderFrame(
         bloomResult = up[0];
     }
 
-    // 8) Tonemap + composite to the swapchain/offscreen target.
+    // 9) Tonemap + composite to the swapchain/offscreen target.
     {
         RenderGraph::GraphicsPassDesc desc;
         desc.name = "tonemap";
@@ -1259,7 +1415,7 @@ bool Renderer::renderFrame(
                 });
     }
 
-    // 9) Screenshot readback copy (inside the same frame before present).
+    // 10) Screenshot readback copy (inside the same frame before present).
     if (captureScreenshot) {
         const RenderGraph::BufferHandle readbackH = graph.importBuffer("readback", readbackBuffer_.handle,
                 static_cast<VkDeviceSize>(targetExtent_.width) * targetExtent_.height * 4);

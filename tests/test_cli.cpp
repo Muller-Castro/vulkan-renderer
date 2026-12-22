@@ -12,8 +12,8 @@ TEST_CASE(cli_parses_flags_and_values) {
     const char* argv[] = { "vulkan-renderer", "--headless", "--benchmark", "--frames", "10", "--warmup", "5", "--width",
         "320", "--height", "240", "--vsync", "off", "--instances", "500", "--device", "llvmpipe", "--scene", "demo",
         "--screenshot", "out.png", "--csv", "frames.csv", "--renderdoc", "out/captures/demo", "--pipeline-cache",
-        "out/pipeline.cache", "--validation", "--stats", "--no-gpu-cull", "--no-depth-prepass", "--no-bloom",
-        "--single-threaded" };
+        "out/pipeline.cache", "--validation", "--stats", "--no-gpu-cull", "--no-shadow-cull", "--no-depth-prepass",
+        "--no-bloom", "--single-threaded" };
     CliOptions options;
     std::string error;
     CHECK(tryParseArguments(static_cast<int>(std::size(argv)), argv, options, error));
@@ -35,6 +35,7 @@ TEST_CASE(cli_parses_flags_and_values) {
     CHECK(options.validation);
     CHECK(options.stats);
     CHECK(!options.gpuCull);
+    CHECK(!options.shadowCull);
     CHECK(!options.depthPrepass);
     CHECK(!options.bloom);
     CHECK(options.singleThreaded);

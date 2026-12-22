@@ -22,6 +22,7 @@ struct FrameUniforms {
     float4 bloomParams;             // x=bloomIntensity, y=bloomEnabled, z/w unused
     float4 cullParams;              // x=abs(projection[1][1]), y/z/w unused
     float4 frustumPlanes[6];        // xyz normal (inward), w offset
+    float4 shadowFrustumPlanes[6];  // xyz normal (inward), w offset (light ortho frustum)
 };
 
 struct InstanceData {
@@ -69,7 +70,8 @@ struct DrawIndexedIndirectCommand {
 
 // Push constant layouts (kept 4-byte sized).
 struct DepthPushConstants {
-    uint mode; // 0 = shadow pass (direct instance range), 1 = depth pre-pass (visible list)
+    uint mode; // 0 = shadow pass (direct range), 1 = depth pre-pass (camera visible list),
+               // 2 = shadow pass (culled shadow casters)
 };
 
 struct BloomPushConstants {

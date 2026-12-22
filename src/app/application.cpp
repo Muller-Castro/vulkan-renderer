@@ -61,6 +61,7 @@ int Application::run() {
         metadata.instances = renderer_->instanceCount();
         metadata.pointLights = renderer_->lightCount();
         metadata.gpuCull = options_.gpuCull;
+        metadata.shadowCull = options_.shadowCull;
         metadata.depthPrepass = options_.depthPrepass;
         metadata.bloom = options_.bloom;
         metadata.multiThreaded = !options_.singleThreaded;
@@ -133,6 +134,7 @@ int Application::run() {
                 collected.cpuMs = stats.cpuFrameMs;
                 collected.gpuTotalMs = stats.gpuTotalMs;
                 collected.visibleInstances = stats.visibleInstances;
+                collected.shadowVisibleInstances = stats.shadowVisibleInstances;
                 collected.passMilliseconds.reserve(stats.passTimings.size());
                 for (const Renderer::PassTiming& timing : stats.passTimings) {
                     collected.passMilliseconds.emplace_back(timing.name, timing.milliseconds);
@@ -140,8 +142,9 @@ int Application::run() {
                 runner.addFrame(std::move(collected));
             }
         } else if (options_.stats) {
-            util::info("frame {}: gpu {:.3f} ms, cpu {:.3f} ms, visible {}/{}", frame, stats.gpuTotalMs,
-                    stats.cpuFrameMs, stats.visibleInstances, stats.totalInstances);
+            util::info("frame {}: gpu {:.3f} ms, cpu {:.3f} ms, visible {}/{}, shadow casters {}/{}", frame,
+                    stats.gpuTotalMs, stats.cpuFrameMs, stats.visibleInstances, stats.totalInstances,
+                    stats.shadowVisibleInstances, stats.totalInstances);
             for (const Renderer::PassTiming& timing : stats.passTimings) {
                 util::info("    {:<18} {:7.3f} ms", timing.name, timing.milliseconds);
             }
@@ -190,6 +193,7 @@ void Application::init() {
 
     SceneBuildOptions sceneOptions;
     sceneOptions.instancesOverride = options_.instances;
+    sceneOptions.preset = options_.scene;
     Scene scene = buildDemoScene(sceneOptions);
     camera_ = scene.camera;
     initialCamera_ = camera_;

@@ -8,10 +8,12 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct SceneBuildOptions {
     int instancesOverride = -1;
+    std::string preset = "demo";
 };
 
 // CPU-side scene: merged geometry, mesh ranges, instances grouped by mesh, materials, lights,
@@ -32,6 +34,9 @@ struct Scene {
     glm::vec3 ambientColor{ 0.055F, 0.07F, 0.10F };
     float exposure = 1.1F;
     Aabb bounds;
+    // Region covered by the directional shadow map. May be smaller than the full scene
+    // (e.g. the wide preset has background casters outside the shadowed arena).
+    Aabb shadowBounds;
 };
 
 Scene buildDemoScene(const SceneBuildOptions& options);

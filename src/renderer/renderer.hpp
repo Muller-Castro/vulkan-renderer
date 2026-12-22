@@ -48,6 +48,7 @@ public:
         double cpuFrameMs = 0.0;
         std::vector<PassTiming> passTimings;
         uint32_t visibleInstances = 0;
+        uint32_t shadowVisibleInstances = 0;
         uint32_t totalInstances = 0;
         uint64_t transientRequestedBytes = 0;
         uint64_t transientPooledBytes = 0;
@@ -91,6 +92,13 @@ private:
         GpuAllocator::Buffer meshCounters;
         GpuAllocator::Buffer cullStats;
         uint32_t* statsMapped = nullptr;
+        GpuAllocator::Buffer shadowVisibleInstances;
+        uint32_t* shadowVisibleMapped = nullptr;
+        GpuAllocator::Buffer shadowIndirect;
+        VkDrawIndexedIndirectCommand* shadowIndirectMapped = nullptr;
+        GpuAllocator::Buffer shadowMeshCounters;
+        GpuAllocator::Buffer shadowCullStats;
+        uint32_t* shadowStatsMapped = nullptr;
         GpuAllocator::Buffer tileCounts;
         GpuAllocator::Buffer tileIndices;
         RenderGraph graph;
@@ -111,7 +119,7 @@ private:
     void releaseReadbackBuffer();
     void collectTimerResults(FrameSlot& slot);
     void writeScreenshot(const std::string& path);
-    void cpuCullInstances(FrameSlot& slot, const Frustum& frustum);
+    void cpuCullInstances(FrameSlot& slot, const Frustum& frustum, const Frustum& shadowFrustum, bool shadowCull);
 
     VkDescriptorSet allocateDescriptorSet(FrameSlot& slot, VkDescriptorSetLayout layout);
     void writeBufferDescriptor(VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkBuffer buffer,
@@ -177,6 +185,7 @@ private:
     VkPipeline tonemapPipeline_ = VK_NULL_HANDLE;
     VkPipeline meshCullPipeline_ = VK_NULL_HANDLE;
     VkPipeline buildIndirectPipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadowCullPipeline_ = VK_NULL_HANDLE;
     VkPipeline lightCullPipeline_ = VK_NULL_HANDLE;
 
     std::array<FrameSlot, kMaxFramesInFlight> slots_{};

@@ -30,8 +30,9 @@ struct FrameUniforms {
     glm::vec4 bloomParams;
     glm::vec4 cullParams;
     glm::vec4 frustumPlanes[6];
+    glm::vec4 shadowFrustumPlanes[6];
 };
-static_assert(sizeof(FrameUniforms) == 512, "FrameUniforms must match HLSL layout");
+static_assert(sizeof(FrameUniforms) == 608, "FrameUniforms must match HLSL layout");
 
 struct InstanceData {
     glm::mat4 model;

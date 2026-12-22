@@ -72,6 +72,7 @@ void BenchmarkRunner::finish(const std::string& csvPath) const {
     std::vector<double> gpuValues;
     std::vector<double> cpuValues;
     std::vector<double> visibleValues;
+    std::vector<double> shadowVisibleValues;
     std::map<std::string, std::vector<double>> passValues;
     std::vector<std::string> passOrder;
 
@@ -79,6 +80,7 @@ void BenchmarkRunner::finish(const std::string& csvPath) const {
         gpuValues.push_back(frame.gpuTotalMs);
         cpuValues.push_back(frame.cpuMs);
         visibleValues.push_back(static_cast<double>(frame.visibleInstances));
+        shadowVisibleValues.push_back(static_cast<double>(frame.shadowVisibleInstances));
         for (const auto& [name, milliseconds] : frame.passMilliseconds) {
             if (!passValues.contains(name)) {
                 passOrder.push_back(name);
@@ -95,7 +97,8 @@ void BenchmarkRunner::finish(const std::string& csvPath) const {
             metadata_.apiVersion);
     util::info("Resolution: {}x{} | Scene: {} | Instances: {} | Point lights: {}", metadata_.width, metadata_.height,
             metadata_.scene, metadata_.instances, metadata_.pointLights);
-    util::info("Settings: gpu-cull={} depth-prepass={} bloom={} recording={}", metadata_.gpuCull ? "on" : "off",
+    util::info("Settings: gpu-cull={} shadow-cull={} depth-prepass={} bloom={} recording={}",
+            metadata_.gpuCull ? "on" : "off", metadata_.shadowCull ? "on" : "off",
             metadata_.depthPrepass ? "on" : "off", metadata_.bloom ? "on" : "off",
             metadata_.multiThreaded ? "multithreaded" : "single-threaded");
     util::info("Frames: {} measured ({} warmup)", frames_.size(), metadata_.warmupFrames);
@@ -113,6 +116,18 @@ void BenchmarkRunner::finish(const std::string& csvPath) const {
         util::info("Visible instances: avg {:.1f} | min {:.0f} | max {:.0f} of {}", visibleSum / visibleValues.size(),
                 visibleMin, visibleMax, metadata_.instances);
     }
+    if (!shadowVisibleValues.empty()) {
+        double shadowSum = 0.0;
+        double shadowMin = shadowVisibleValues.front();
+        double shadowMax = shadowVisibleValues.front();
+        for (double value : shadowVisibleValues) {
+            shadowSum += value;
+            shadowMin = std::min(shadowMin, value);
+            shadowMax = std::max(shadowMax, value);
+        }
+        util::info("Shadow casters: avg {:.1f} | min {:.0f} | max {:.0f} of {}", shadowSum / shadowVisibleValues.size(),
+                shadowMin, shadowMax, metadata_.instances);
+    }
     if (!passOrder.empty()) {
         util::info("Average GPU pass times:");
         for (const std::string& name : passOrder) {
@@ -129,7 +144,7 @@ void BenchmarkRunner::finish(const std::string& csvPath) const {
         util::error("Failed to open CSV '{}' for writing", csvPath);
         return;
     }
-    csv << "frame,cpu_ms,gpu_ms,visible_instances,total_instances";
+    csv << "frame,cpu_ms,gpu_ms,visible_instances,shadow_casters,total_instances";
     for (const std::string& name : passOrder) {
         csv << "," << name << "_ms";
     }
@@ -138,7 +153,7 @@ void BenchmarkRunner::finish(const std::string& csvPath) const {
     for (size_t i = 0; i < frames_.size(); ++i) {
         const BenchmarkFrame& frame = frames_[i];
         csv << i << "," << frame.cpuMs << "," << frame.gpuTotalMs << "," << frame.visibleInstances << ","
-            << metadata_.instances;
+            << frame.shadowVisibleInstances << "," << metadata_.instances;
         for (const std::string& name : passOrder) {
             double value = 0.0;
             for (const auto& [passName, milliseconds] : frame.passMilliseconds) {

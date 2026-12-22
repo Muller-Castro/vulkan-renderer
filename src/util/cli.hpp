@@ -11,6 +11,7 @@ struct CliOptions {
     bool stats = false;
     bool vsync = true;
     bool gpuCull = true;
+    bool shadowCull = true;
     bool depthPrepass = true;
     bool bloom = true;
     bool singleThreaded = false;

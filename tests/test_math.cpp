@@ -89,6 +89,32 @@ TEST_CASE(aabb_transform_and_merge) {
     CHECK_NEAR(merged.max.x, 7.0, 1e-5);
 }
 
+TEST_CASE(directional_shadow_fit_frustum_culls_outside_bounds) {
+    const Aabb shadowBounds = Aabb::fromMinMax({ -32.0F, 0.0F, -32.0F }, { 32.0F, 6.5F, 32.0F });
+    const DirectionalShadowFit fit = fitDirectionalShadowMap({ -0.45F, -1.0F, -0.35F }, shadowBounds, 2048);
+    const Frustum shadowFrustum = Frustum::fromViewProjection(fit.lightViewProjection);
+
+    CHECK(shadowFrustum.intersectsSphere(shadowBounds.center(), 1.0F));
+
+    bool cornersInside = true;
+    for (float x : { shadowBounds.min.x, shadowBounds.max.x }) {
+        for (float y : { shadowBounds.min.y, shadowBounds.max.y }) {
+            for (float z : { shadowBounds.min.z, shadowBounds.max.z }) {
+                const glm::vec4 ndc = project(fit.lightViewProjection, { x, y, z });
+                if (ndc.x < -1.0F || ndc.x > 1.0F || ndc.y < -1.0F || ndc.y > 1.0F || ndc.z < 0.0F || ndc.z > 1.0F) {
+                    cornersInside = false;
+                }
+            }
+        }
+    }
+    CHECK(cornersInside);
+
+    // Background casters outside the shadowed arena (as in the wide preset) are rejected.
+    CHECK(!shadowFrustum.intersectsSphere({ 80.0F, 1.0F, 0.0F }, 0.5F));
+    CHECK(!shadowFrustum.intersectsSphere({ 0.0F, 1.0F, 80.0F }, 0.5F));
+    CHECK(!shadowFrustum.intersectsSphere({ 0.0F, 60.0F, 0.0F }, 0.5F));
+}
+
 TEST_CASE(directional_shadow_fit_covers_scene) {
     const Aabb bounds = Aabb::fromMinMax({ -5.0F, 0.0F, -5.0F }, { 5.0F, 4.0F, 5.0F });
     const glm::vec3 lightDirection = glm::normalize(glm::vec3(-0.5F, -1.0F, -0.3F));

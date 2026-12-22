@@ -2,6 +2,7 @@
 
 #include "scene/gltf_loader.hpp"
 #include "scene/mesh.hpp"
+#include "util/log.hpp"
 #include "util/platform.hpp"
 
 #include <glm/gtc/constants.hpp>
@@ -57,6 +58,11 @@ glm::mat4 makeTransform(const glm::vec3& position, float yaw, const glm::vec3& s
 } // namespace
 
 Scene buildDemoScene(const SceneBuildOptions& options) {
+    const bool wide = options.preset == "wide";
+    if (!wide && options.preset != "demo") {
+        util::fatal("Unknown scene preset '{}' (available: demo, wide)", options.preset);
+    }
+
     Scene scene;
 
     // Textures: 0..2 fallbacks, 3..5 ground, 6..8 metal, 9..11 robot.
@@ -129,9 +135,10 @@ Scene buildDemoScene(const SceneBuildOptions& options) {
     robotMaterial.flags = kMaterialFlagNormalMap;
     scene.materials.push_back(robotMaterial);
 
-    // Meshes.
+    // Meshes. The wide preset uses a larger, higher-tiled ground so the extended instance
+    // field still sits on the plane.
     std::vector<MeshData> meshData;
-    meshData.push_back(makePlane(64.0F, 64.0F, 16.0F));
+    meshData.push_back(wide ? makePlane(256.0F, 256.0F, 64.0F) : makePlane(64.0F, 64.0F, 16.0F));
     meshData.push_back(makeCube());
     meshData.push_back(makeSphere(1.0F, 32, 16));
     meshData.push_back(loadGltfMesh(util::resolveDataPath("assets/models/part_head.glb")));
@@ -184,12 +191,15 @@ Scene buildDemoScene(const SceneBuildOptions& options) {
                 meshData[sphereMesh], sphereMesh, material, makeTransform(position, 0.0F, glm::vec3(scale))));
     }
 
-    // Robot heads scattered in a deterministic grid across the platform.
+    // Robot heads scattered in a deterministic grid across the platform. The wide preset
+    // spreads a larger default field across a 220-unit area, most of it outside the +/-32
+    // shadow-covered arena, to exercise shadow-caster culling.
     const uint32_t robotCount =
-            options.instancesOverride >= 0 ? static_cast<uint32_t>(options.instancesOverride) : 512u;
+            options.instancesOverride >= 0 ? static_cast<uint32_t>(options.instancesOverride) : (wide ? 4096u : 512u);
+    const float gridExtent = wide ? 220.0F : 46.0F;
     if (robotCount > 0) {
         const uint32_t columns = static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<double>(robotCount))));
-        const float spacing = 46.0F / static_cast<float>(std::max(columns, 2U) - 1U);
+        const float spacing = gridExtent / static_cast<float>(std::max(columns, 2U) - 1U);
         for (uint32_t i = 0; i < robotCount; ++i) {
             const uint32_t gx = i % columns;
             const uint32_t gz = i / columns;
@@ -240,8 +250,10 @@ Scene buildDemoScene(const SceneBuildOptions& options) {
     scene.camera.target = { 0.0F, 1.0F, 0.0F };
     scene.camera.fovY = glm::radians(50.0F);
     scene.camera.nearPlane = 0.1F;
-    scene.camera.farPlane = 220.0F;
+    scene.camera.farPlane = wide ? 400.0F : 220.0F;
 
-    scene.bounds = Aabb::fromMinMax({ -32.0F, 0.0F, -32.0F }, { 32.0F, 6.5F, 32.0F });
+    scene.bounds = wide ? Aabb::fromMinMax({ -128.0F, 0.0F, -128.0F }, { 128.0F, 6.5F, 128.0F })
+                        : Aabb::fromMinMax({ -32.0F, 0.0F, -32.0F }, { 32.0F, 6.5F, 32.0F });
+    scene.shadowBounds = Aabb::fromMinMax({ -32.0F, 0.0F, -32.0F }, { 32.0F, 6.5F, 32.0F });
     return scene;
 }

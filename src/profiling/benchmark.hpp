@@ -17,6 +17,7 @@ struct BenchmarkMetadata {
     uint32_t instances = 0;
     uint32_t pointLights = 0;
     bool gpuCull = true;
+    bool shadowCull = true;
     bool depthPrepass = true;
     bool bloom = true;
     bool multiThreaded = true;
@@ -27,6 +28,7 @@ struct BenchmarkFrame {
     double cpuMs = 0.0;
     double gpuTotalMs = 0.0;
     uint32_t visibleInstances = 0;
+    uint32_t shadowVisibleInstances = 0;
     std::vector<std::pair<std::string, double>> passMilliseconds;
 };
 
