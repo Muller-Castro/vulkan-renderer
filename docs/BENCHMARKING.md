@@ -93,14 +93,14 @@ Its effect was measured separately with the renderer's `Pipelines created in X m
 
 | Pipeline cache state | Pipeline creation (3 runs) |
 |---|---|
-| Missing/empty cache file (NVIDIA driver shader caches already warm) | 13.73 / 12.31 / 13.25 ms |
-| Saved cache loaded (137,060-byte payload; 137,116-byte file) | 2.98 / 2.79 / 2.35 ms |
+| Missing/empty cache file (NVIDIA driver shader caches already warm) | 12.49 / 12.15 / 12.95 ms |
+| Saved cache loaded (148,259-byte payload; 148,315-byte file) | 2.38 / 2.31 / 2.38 ms |
 
 The very first launch, before any cache existed (including the driver's own shader caches
-being cold), reported 39.90 ms; later missing-cache runs were ~12–14 ms because the driver had
+being cold), reported 39.90 ms; later missing-cache runs were ~12–13 ms because the driver had
 already cached compiled shaders. Loading the saved VkPipelineCache blob therefore cuts
-pipeline creation from ~12–14 ms to ~2.4–3.0 ms in steady state on this machine (~10–11 ms
-saved; ~80% reduction in the measured pipeline-creation phase). On lavapipe (`--headless
+pipeline creation from ~12–13 ms to ~2.3–2.4 ms in steady state on this machine (~10 ms
+saved; ~81% reduction in the measured pipeline-creation phase). On lavapipe (`--headless
 --frames 1 --validation`, correctness only), `vkGetPipelineCacheData` returned only 32 bytes
 and pipeline creation was 14.62 ms with a new cache versus 13.82 ms with it loaded — no
 meaningful benefit from the persisted blob. Corrupt or wrong-device cache files are rejected
