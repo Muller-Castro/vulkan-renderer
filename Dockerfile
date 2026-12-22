@@ -88,7 +88,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libwayland-egl1 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd -m -u 1000 -s /bin/bash renderer \
+# The base image already uses UID 1000 for its default "ubuntu" user, so let useradd pick
+# the next free UID/GID for the non-root renderer account.
+RUN useradd -m -s /bin/bash renderer \
     && mkdir -p /usr/local/share/vulkan-renderer \
     && chown -R renderer:renderer /usr/local/share/vulkan-renderer
 
