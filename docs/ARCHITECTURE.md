@@ -122,40 +122,54 @@ Per frame, the renderer builds the following passes (in dependency order):
 
 | # | Pass | Type | Attachments / outputs | Notes |
 |---|---|---|---|---|
-| 1 | `shadow_pass` | Graphics | Depth: 2048² `D32_SFLOAT` shadow map (clear) | All instances, direct indirect buffer, depth bias, PCF later |
-| 2 | `reset_buffers` | Transfer-style | Fill mesh counters, cull stats, tile counts with 0 | `vkCmdFillBuffer` |
-| 3 | `mesh_cull` | Compute | Writes visible instance list, per-mesh counters, stats | 1 thread/instance, sphere vs 6 frustum planes |
-| 4 | `build_indirect` | Compute | Writes `VkDrawIndexedIndirectCommand` per mesh | 1 thread/mesh |
-| 5 | `light_cull` | Compute | Writes per-tile light counts + index lists | One 64-thread group per 16×16 tile |
-| 6 | `depth_prepass` | Graphics | Depth transient image (clear) | Visible instances via indirect draw |
-| 7 | `forward_pbr` | Graphics | HDR `RGBA16F` (clear to sky color) + depth | Depth `EQUAL` read-only after pre-pass (or `LESS` write when disabled); PBR + shadow + tile lights |
-| 8 | `bloom_down_0..4` | Graphics | 5 half-to-1/32 RGBA16F mips | `bloom_down_0` applies threshold prefilter |
-| 9 | `bloom_up_3..0` | Graphics | 4 RGBA16F combine targets | Upsample lower mip + add base mip |
-| 10 | `tonemap` | Graphics | Swapchain image or offscreen RGBA8 sRGB | Exposure + ACES; adds bloom if enabled |
-| 11 | `screenshot_copy` | Transfer-style | Copies target image to host-visible readback buffer | Only when `--screenshot` is requested |
+| 1 | `reset_buffers` | Transfer-style | Fill mesh counters, cull stats, shadow counters/stats, tile counts with 0 | `vkCmdFillBuffer` |
+| 2 | `mesh_cull` | Compute | Writes camera-visible instance list, per-mesh counters, stats | 1 thread/instance, sphere vs 6 camera planes |
+| 3 | `build_indirect` | Compute | Writes `VkDrawIndexedIndirectCommand` per mesh | 1 thread/mesh |
+| 4 | `shadow_cull` | Compute | Writes shadow-caster list, per-mesh counters, stats | 1 thread/instance, sphere vs 6 light-frustum planes |
+| 5 | `build_shadow_indirect` | Compute | Writes shadow indirect commands per mesh | 1 thread/mesh |
+| 6 | `shadow_pass` | Graphics | Depth: 2048² `D32_SFLOAT` shadow map (clear) | Culled casters via dynamic shadow indirect buffer (mode 2); depth bias |
+| 7 | `light_cull` | Compute | Writes per-tile light counts + index lists | One 64-thread group per 16×16 tile |
+| 8 | `depth_prepass` | Graphics | Depth transient image (clear) | Visible instances via indirect draw (mode 1) |
+| 9 | `forward_pbr` | Graphics | HDR `RGBA16F` (clear to sky color) + depth | Depth `EQUAL` read-only after pre-pass (or `LESS` write when disabled); PBR + shadow + tile lights |
+| 10 | `bloom_down_0..4` | Graphics | 5 half-to-1/32 RGBA16F mips | `bloom_down_0` applies threshold prefilter |
+| 11 | `bloom_up_3..0` | Graphics | 4 RGBA16F combine targets | Upsample lower mip + add base mip |
+| 12 | `tonemap` | Graphics | Swapchain image or offscreen RGBA8 sRGB | Exposure + ACES; adds bloom if enabled |
+| 13 | `screenshot_copy` | Transfer-style | Copies target image to host-visible readback buffer | Only when `--screenshot` is requested |
 
 Buffer/texture resources are imported with their persistent handles; transient images
 (`depth_buffer`, `hdr_color`, bloom mips) are resolved through the pool. When bloom is disabled
-the bloom passes and images are omitted. When `--no-gpu-cull` is active, passes 3–4 are omitted
-and the CPU fills the visible list, indirect commands and stats in mapped buffers before
-recording (identical downstream draw path).
+the bloom passes and images are omitted. When `--no-shadow-cull` is active, passes 4–5 are
+omitted and `shadow_pass` draws all instances from the prebuilt static indirect buffer (mode
+0). When `--no-gpu-cull` is active, passes 2–5 are omitted and the CPU fills the camera and
+shadow visible lists, indirect commands and stats in mapped buffers before recording (same
+downstream draw path). In headless/benchmark runs `screenshot_copy` is only added when a
+screenshot is requested.
 
 ### GPU mesh culling and indirect drawing
 
 The scene merges primitive and glTF geometry into a single vertex/index buffer pair. Meshes
 own contiguous index ranges and contiguous instance ranges; instance data lives in one SSBO
 (`model`, `normalMatrix`, world bounding sphere `bounds`, `meshIndex`, `materialIndex`).
+The scene also carries a `shadowBounds` box used to fit the directional shadow map: in the
+default `demo` preset it equals the scene bounds, while the `wide` stress preset spreads 4096
+robot heads over a 220-unit field with the shadow map focused on the central ±32 arena.
 
 `mesh_cull.comp.hlsl` tests each instance's world bounding sphere against six normalized
-frustum planes passed in the UBO. Visible instances are appended to a per-mesh region of the
-visible-index SSBO via `InterlockedAdd` on a per-mesh counter; `build_indirect` converts the
-counters into one `VkDrawIndexedIndirectCommand` per mesh (with `firstInstance` pointing at
-the mesh's visible region). The forward and depth pre-pass pipelines bind the merged
-vertex/index buffers and issue one `vkCmdDrawIndexedIndirect` for all meshes. The vertex
-shader maps `SV_InstanceID` (= `gl_InstanceIndex`, including `firstInstance`) through the
-visible list to the compacted instance index and reads the instance SSBO. The shadow pass
-uses a prebuilt indirect buffer with the full per-mesh instance counts and does not go through
-the visible list (so off-screen shadow casters still cast shadows).
+camera frustum planes passed in the UBO; `shadow_cull.comp.hlsl` uses the same layout and logic
+against six planes extracted from the orthographic light view-projection matrix
+(`frame.shadowFrustumPlanes`). Visible and shadow-visible instances are appended to per-mesh
+regions of separate visible-index SSBOs via `InterlockedAdd` on per-mesh counters;
+`build_indirect` (reused for both paths) converts the counters into one
+`VkDrawIndexedIndirectCommand` per mesh with `firstInstance` pointing at the mesh's region.
+The forward and depth pre-pass pipelines bind the merged vertex/index buffers and issue one
+`vkCmdDrawIndexedIndirect` for the camera-visible list (mode 1); the shadow pass issues one for
+the shadow-caster list (mode 2) when culling is enabled, or the prebuilt full-count static
+indirect buffer (mode 0) with `--no-shadow-cull`. The depth vertex shader resolves
+`SV_InstanceID` (= `gl_InstanceIndex`, including `firstInstance`) through either the direct
+instance range (mode 0) or the appropriate visible list (modes 1/2), and selects the camera
+or light view-projection accordingly. The forward shader returns unshadowed when a fragment
+projects outside the shadow map UV/depth range, so instances outside the shadowed arena in the
+`wide` preset render without shadowing rather than sampling clamped edge texels.
 
 ### Forward+ light culling
 
@@ -174,7 +188,10 @@ resolution.
   32-slot sampled-image array. Normal mapping derives a tangent frame from screen-space
   derivatives (`ddx/ddy` of world position and UV), so meshes do not need tangent attributes.
 - **Shadow map**: orthographic light-space fit computed on the CPU (`math/shadow_fit.*`) from
-  the scene AABB and directional light; 3×3 PCF with normal offset and constant depth bias.
+  the scene's `shadowBounds` AABB and directional light; 3×3 PCF with normal offset and
+  constant depth bias. Shadow-caster culling tests bounding spheres against the same
+  light-frustum planes so casters outside the shadow map are never submitted to the shadow
+  pass.
 - **Bloom/tonemap**: dual-filter-style chain; threshold applied at the first downsample;
   upsample passes combine the lower-resolution result with the corresponding base mip. Tone
   mapping uses an ACES fitted curve with exposure; the sRGB output format performs encoding.
@@ -184,11 +201,12 @@ resolution.
 Two frame slots (`kMaxFramesInFlight = 2`) alternate by frame counter. Each slot owns:
 command pool(s), one primary command buffer for serial recording, per-pass command pools and
 command buffers for parallel recording, a fence, an acquire semaphore, a descriptor pool, a
-`TransientPool`, a GPU timer query pool, and host-visible buffers for the frame UBO, visible
-instances, indirect commands, culling stats, plus device-local buffers for mesh counters and
-the light tile grid. Persistent resources (vertex/index/instance/material/light/mesh-info
-buffers, static shadow indirect buffer, textures, shadow map, samplers, pipelines, layout
-objects) are shared and immutable during steady-state rendering.
+`TransientPool`, a GPU timer query pool, and host-visible buffers for the frame UBO, camera
+and shadow visible-instance lists, camera and shadow indirect command arrays, culling stats,
+plus device-local buffers for camera/shadow mesh counters and the light tile grid. Persistent
+resources (vertex/index/instance/material/light/mesh-info buffers, static shadow indirect
+buffer, textures, shadow map, samplers, pipelines, layout objects) are shared and immutable
+during steady-state rendering.
 
 A slot is reused only after its fence signals; descriptor pools and transient pools are reset
 or re-acquired after that wait. The shadow map and headless/HDR transient images are imported
@@ -202,8 +220,9 @@ the presentation transition after the last pass.
 `JobSystem` (`src/jobs/job_system.*`) is a small mutex/condition-variable thread pool with a
 dynamic-chunk `parallelFor`. It is used for:
 
-- **CPU culling** (`--no-gpu-cull`): visibility sphere tests run via `parallelFor`; a short
-  serial pass compacts visible indices and builds indirect commands.
+- **CPU culling** (`--no-gpu-cull`): camera and shadow-frustum sphere tests run via
+  `parallelFor`; a short serial pass compacts visible indices and builds both indirect command
+  arrays (shadow culling is skipped when `--no-shadow-cull` is set).
 - **Parallel command-buffer recording**: after resource resolution, each graph pass (plus a
   final command buffer for final barriers/total end timestamp) is recorded into its own
   primary command buffer from its own command pool on a worker task; all command buffers are
@@ -228,8 +247,9 @@ recording is faster in the measured scenes.
   descriptor reset, CPU culling (if enabled), uniform build, graph build/compile, descriptor
   writes, command recording and `vkQueueSubmit` (excluding the post-submit fence wait).
 - **BenchmarkRunner** collects measured frames after warmup, computes avg/min/max/p50/p95/p99
-  for GPU and CPU frame times, averages pass timings, reports visible-instance counts, prints
-  a summary with GPU/driver/API/resolution/settings, and writes a per-frame CSV.
+  for GPU and CPU frame times, averages pass timings, reports visible-instance and
+  shadow-caster counts, prints a summary with GPU/driver/API/resolution/settings, and writes a
+  per-frame CSV (`frame,cpu_ms,gpu_ms,visible_instances,shadow_casters,total_instances,<pass>_ms...`).
 - **Startup/pipeline cache timing** — the renderer logs the pipeline creation time and the
   pipeline cache load/save result, which makes the effect of `--pipeline-cache` measurable
   (see `docs/BENCHMARKING.md`). `--stats` additionally prints VMA allocated/reserved GPU memory.
@@ -250,5 +270,8 @@ recording is faster in the measured scenes.
 - **glTF loader**: static triangle geometry only (positions, normals, UVs, node transforms);
   no skinning, animation, embedded materials or textures. Scene definition is code-driven.
 - **Single-sample rendering**, no alpha blending, single directional shadow cascade.
+- **Shadow-caster culling** uses the directional light's fixed orthographic shadow box; all
+  instances in the `demo` scene are inside it, so the benefit is demonstrated on the `wide`
+  preset (shadow map intentionally focused on the central arena; 795 of 4137 casters kept).
 - **Headless mode** renders to an offscreen sRGB target and reads it back through a staging
   copy; it is the path used for benchmarks and lavapipe smoke tests.

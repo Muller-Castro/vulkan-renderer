@@ -25,10 +25,12 @@ RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
 - **Forward+ PBR rendering** — metallic-roughness Cook-Torrance GGX BRDF, normal mapping via
   screen-space tangent frames, 2048² directional shadow map with 3×3 PCF, and 16×16-pixel
   tile-based light culling performed in a compute shader.
-- **GPU-driven mesh culling** — a compute shader frustum-tests per-instance bounding spheres,
-  compacts visible instances per mesh, writes `VkDrawIndexedIndirectCommand`s, and the
-  geometry passes issue a single `vkCmdDrawIndexedIndirect` call per pass (depth pre-pass and
-  forward pass share the culled list; the shadow pass draws the full instance set directly).
+- **GPU-driven culling** — compute shaders frustum-test per-instance bounding spheres for
+  both the camera and the directional shadow frustum, compact visible lists per mesh, and
+  write `VkDrawIndexedIndirectCommand`s; the geometry and shadow passes each issue one
+  `vkCmdDrawIndexedIndirect` call per pass. Shadow-caster culling is toggleable
+  (`--no-shadow-cull`) and exercised by the `wide` scene preset, where most casters lie
+  outside the shadow box (measured −28% GPU frame time; see [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md)).
   A CPU reference culling path (`--no-gpu-cull`) preserves the same draw path for comparison.
 - **HDR post-processing** — RGBA16F HDR target, 5-level bloom downsample/upsample chain with
   threshold prefilter, ACES tone mapping and exposure, output to an sRGB swapchain or an
@@ -40,10 +42,10 @@ RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
 - **Multithreading** — a small `JobSystem` thread pool (`parallelFor`) used for CPU culling and
   optional per-pass parallel command-buffer recording (`--single-threaded` disables both).
 - **Profiling & benchmarking** — GPU timestamp queries per pass and per frame, CPU frame time,
-  visible-instance counters, VMA GPU memory totals, percentile summaries and per-frame CSV
-  output; feature toggles (`--no-gpu-cull`, `--no-depth-prepass`, `--no-bloom`,
-  `--single-threaded`) for reproducible before/after measurements. See
-  [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
+  visible-instance and shadow-caster counters, VMA GPU memory totals, percentile summaries
+  and per-frame CSV output; feature toggles (`--no-gpu-cull`, `--no-shadow-cull`,
+  `--no-depth-prepass`, `--no-bloom`, `--single-threaded`) for reproducible before/after
+  measurements. See [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
 - **Persistent pipeline cache** — optional `--pipeline-cache <path>` saves the
   `VkPipelineCache` blob with a validated device/driver/checksum header and reloads it next
   run; stale, corrupt or wrong-device files are ignored with a warning instead of failing
@@ -150,13 +152,14 @@ just smoke
 | `--benchmark` | Headless benchmark mode with warmup and percentile summary |
 | `--warmup <n>` | Benchmark warmup frames (default 30) |
 | `--csv <path>` | Write per-frame benchmark CSV |
-| `--stats` | Print per-frame CPU/GPU timing and visible-instance stats |
+| `--stats` | Print per-frame CPU/GPU timing, visible/shadow-caster counts, and GPU memory |
 | `--vsync <on\|off>`, `--no-vsync` | Windowed present mode (default on = FIFO) |
 | `--device <name\|index>` | Select a Vulkan physical device by name substring or index |
-| `--scene <name>` | Scene preset (currently `demo`) |
+| `--scene <name>` | Scene preset: `demo` (default) or `wide` (4137 instances over a 220-unit field; shadow map focused on the central arena) |
 | `--instances <n>` | Override the number of scattered robot-head instances |
 | `--validation` | Enable Vulkan validation layers (also default in debug builds when available) |
 | `--no-gpu-cull` | CPU frustum culling instead of the compute mesh-culling path |
+| `--no-shadow-cull` | Disable shadow-caster culling (shadow pass draws all instances) |
 | `--no-depth-prepass` | Skip the depth pre-pass (forward pass writes depth instead) |
 | `--no-bloom` | Skip the bloom chain |
 | `--single-threaded` | Record on one thread and disable job-system workers |
@@ -170,9 +173,9 @@ just smoke
 ctest --test-dir build --output-on-failure
 ```
 
-`vr_tests` covers Vulkan clip conventions and frustum/AABB/shadow-fit math, render-graph
-topological sorting and barrier generation, pipeline-cache blob validation, CLI parsing, and
-the job system. GPU-side
+`vr_tests` covers Vulkan clip conventions and frustum/AABB/shadow-fit math (including
+shadow-frustum culling), render-graph topological sorting and barrier generation, pipeline-cache
+blob validation, CLI parsing, and the job system. GPU-side
 verification uses validation layers (clean on NVIDIA and lavapipe), the headless smoke test,
 and screenshot comparison across the GPU-cull, CPU-cull, and single-threaded paths.
 
@@ -183,20 +186,23 @@ build, 120 measured frames after 30 warmup frames:
 
 | Configuration | Scene instances | Visible | GPU frame avg | p95 | CPU frame avg | FPS |
 |---|---:|---:|---:|---:|---:|---:|
-| Baseline (GPU cull, depth pre-pass, bloom) | 553 | 487 | 2.544 ms | 2.889 ms | 0.133 ms | 393 |
-| `--no-depth-prepass` | 553 | 487 | 1.931 ms | 2.151 ms | 0.125 ms | 518 |
-| `--no-bloom` | 553 | 487 | 2.498 ms | 2.759 ms | 0.089 ms | 400 |
-| `--no-gpu-cull` | 553 | 487 | 2.528 ms | 2.759 ms | 0.152 ms | 396 |
-| `--single-threaded` | 553 | 487 | 2.539 ms | 2.792 ms | 0.082 ms | 394 |
-| Baseline | 4137 | 3578 | 18.250 ms | 18.570 ms | 0.248 ms | 55 |
-| `--no-gpu-cull` | 4137 | 3578 | 18.279 ms | 18.738 ms | 0.300 ms | 55 |
-| `--no-depth-prepass` | 4137 | 3578 | 12.822 ms | 13.242 ms | 0.169 ms | 78 |
-| `--no-bloom` | 4137 | 3578 | 18.038 ms | 18.407 ms | 0.163 ms | 55 |
-| `--single-threaded` | 4137 | 3578 | 18.257 ms | 18.704 ms | 0.154 ms | 55 |
+| Baseline (GPU cull, shadow cull, depth pre-pass, bloom) | 553 | 487 | 2.584 ms | 3.021 ms | 0.132 ms | 387 |
+| `--no-depth-prepass` | 553 | 487 | 1.893 ms | 2.247 ms | 0.122 ms | 528 |
+| `--no-bloom` | 553 | 487 | 2.450 ms | 2.783 ms | 0.091 ms | 408 |
+| `--no-gpu-cull` | 553 | 487 | 2.480 ms | 2.809 ms | 0.147 ms | 403 |
+| `--single-threaded` | 553 | 487 | 2.513 ms | 2.878 ms | 0.086 ms | 398 |
+| Baseline | 4137 | 3578 | 17.852 ms | 18.337 ms | 0.185 ms | 56 |
+| `--no-gpu-cull` | 4137 | 3578 | 17.655 ms | 17.973 ms | 0.206 ms | 57 |
+| `--no-depth-prepass` | 4137 | 3578 | 12.556 ms | 12.668 ms | 0.128 ms | 80 |
+| `--no-bloom` | 4137 | 3578 | 17.967 ms | 18.574 ms | 0.170 ms | 56 |
+| `--single-threaded` | 4137 | 3578 | 17.500 ms | 17.747 ms | 0.106 ms | 57 |
+| `--scene wide` (shadow casters 795/4137) | 4137 | 1395 | 5.823 ms | 6.059 ms | 0.119 ms | 172 |
+| `--scene wide --no-shadow-cull` (4137/4137) | 4137 | 1395 | 8.085 ms | 8.256 ms | 0.123 ms | 124 |
 
 Full context, pass breakdowns, exact commands, and analysis (including the measured negative
-result for the depth pre-pass on these geometry-heavy scenes and for parallel recording
-overhead at this pass count) are in [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
+results for the depth pre-pass on the geometry-heavy demo scenes and for parallel recording
+overhead at this pass count, and the shadow-caster culling measurements on the wide scene)
+are in [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md).
 Lavapipe runs are correctness/smoke tests only and are not reported as GPU performance.
 
 ## Documentation
@@ -239,6 +245,10 @@ Honest status of what is **not** implemented (also see `docs/PLAN.md`):
   yet).
 - The transient pool reuses images across frames and identical-description resources, but does
   not yet alias different formats/extents within a frame.
+- Shadow-caster culling uses a fixed orthographic fit for the single directional light; every
+  instance of the `demo` scene lies inside the shadow box. The `wide` preset is a synthetic
+  stress scene where the shadow map intentionally covers only the central arena (outer
+  instances are unshadowed).
 - Depth pre-pass is measured slower than disabling it on the included geometry-heavy scenes;
   it remains implemented and toggleable for benchmark comparison.
 - Parallel command-buffer recording and job-system CPU culling are implemented and measured,

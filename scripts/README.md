@@ -21,9 +21,10 @@ Helper scripts for building, running, benchmarking, and verifying `vulkan-render
 
 ### `run_benchmarks.sh` / `run_benchmarks.ps1`
 
-Runs the benchmark matrix (baseline, `--no-depth-prepass`, `--no-bloom`, `--no-gpu-cull`,
-`--single-threaded`, 553 and 4137 instance scenes, 720p and 1080p) and writes the console
-summary plus per-frame CSV files to an output directory.
+Runs the benchmark matrix (baseline, `--no-shadow-cull`, `--no-depth-prepass`, `--no-bloom`,
+`--no-gpu-cull`, `--single-threaded`, 553/4137/4096 instance scenes, 720p and 1080p, and the
+`wide` shadow-culling preset) and writes the console summary plus per-frame CSV files to an
+output directory.
 
 ```bash
 # Linux (build the release preset first)

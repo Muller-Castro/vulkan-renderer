@@ -32,6 +32,7 @@ function Invoke-Benchmark {
 }
 
 Invoke-Benchmark "baseline-553-720"
+Invoke-Benchmark "no-shadow-cull-553-720" @("--no-shadow-cull")
 Invoke-Benchmark "no-depth-prepass-553-720" @("--no-depth-prepass")
 Invoke-Benchmark "no-bloom-553-720" @("--no-bloom")
 Invoke-Benchmark "cpu-cull-553-720" @("--no-gpu-cull")
@@ -42,3 +43,5 @@ Invoke-Benchmark "single-threaded-4096-720" @("--instances", "4096", "--single-t
 Invoke-Benchmark "no-depth-prepass-4096-720" @("--instances", "4096", "--no-depth-prepass")
 Invoke-Benchmark "baseline-553-1080" @("--width", "1920", "--height", "1080")
 Invoke-Benchmark "baseline-4096-1080" @("--width", "1920", "--height", "1080", "--instances", "4096")
+Invoke-Benchmark "wide-baseline-720" @("--scene", "wide")
+Invoke-Benchmark "wide-no-shadow-cull-720" @("--scene", "wide", "--no-shadow-cull")

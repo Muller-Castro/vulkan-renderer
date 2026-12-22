@@ -67,16 +67,21 @@ committing them.
 ## What to inspect in the capture
 
 - **Render graph passes** — the debug-utils labels on command buffers should show:
-  `shadow_pass`, `reset_buffers`, `mesh_cull`, `build_indirect`, `light_cull`,
-  `depth_prepass`, `forward_pbr`, `bloom_down_0..4`, `bloom_up_3..0`, `tonemap`, and
-  `screenshot_copy` (when `--screenshot` is used).
+  `reset_buffers`, `mesh_cull`, `build_indirect`, `shadow_cull`, `build_shadow_indirect`,
+  `shadow_pass`, `light_cull`, `depth_prepass`, `forward_pbr`, `bloom_down_0..4`,
+  `bloom_up_3..0`, `tonemap`, and `screenshot_copy` (when `--screenshot` is used). With
+  `--no-gpu-cull` the culling compute labels disappear; with `--no-shadow-cull`,
+  `shadow_cull` and `build_shadow_indirect` are omitted.
 - **Shadow map** — a 2048×2048 `D32_SFLOAT` image; check the `shadow_pass` depth attachment
   and its transition to `SHADER_READ_ONLY_OPTIMAL` before `forward_pbr`.
-- **Culling compute** — `mesh_cull` dispatch (one thread per instance, atomic appends into the
-  visible-index buffer) and `build_indirect` writing `VkDrawIndexedIndirectCommand`s.
+- **Culling compute** — `mesh_cull` and `shadow_cull` dispatches (one thread per instance,
+  atomic appends into separate camera-visible and shadow-caster index buffers) followed by
+  `build_indirect` and `build_shadow_indirect` writing `VkDrawIndexedIndirectCommand`s.
 - **Indirect draws** — a single `vkCmdDrawIndexedIndirect` per geometry pass covering all four
-  meshes; compare the instance counts with the visible counts reported by `--stats`
-  (487 of 553 by default, 3578 of 4137 with `--instances 4096`).
+  meshes; compare the instance counts with the visible and shadow-caster counts reported by
+  `--stats` (487 of 553 visible by default, 3578 of 4137 with `--instances 4096`; on
+  `--scene wide`, 1395 visible and 795 shadow casters of 4137 with culling on versus 4137
+  with `--no-shadow-cull`).
 - **Light culling** — `light_cull` dispatch (one group per 16×16 tile) writing tile counts and
   per-tile light index lists consumed by `forward_pbr`.
 - **HDR and post** — `hdr_color` RGBA16F target, the bloom mip chain, and the tonemap pass

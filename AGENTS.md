@@ -162,9 +162,9 @@ docs/             PLAN.md, ARCHITECTURE.md, BENCHMARKING.md, RENDERDOC.md, image
 - Do not fake benchmarks, skip correctness checks, or describe features that are not
   implemented and tested. Incomplete or experimental features must be clearly marked in the
   README and docs.
-- Benchmark toggles (`--no-gpu-cull`, `--no-depth-prepass`, `--single-threaded`, `--no-bloom`)
-  must produce honest, reproducible before/after comparisons. Record the exact command and
-  environment with each result.
+- Benchmark toggles (`--no-gpu-cull`, `--no-shadow-cull`, `--no-depth-prepass`,
+  `--single-threaded`, `--no-bloom`) must produce honest, reproducible before/after
+  comparisons. Record the exact command and environment with each result.
 
 ## Assets & licenses
 
@@ -193,9 +193,10 @@ docs/             PLAN.md, ARCHITECTURE.md, BENCHMARKING.md, RENDERDOC.md, image
 ## Current state
 
 - Core renderer implemented: render graph, forward+ PBR, shadow map, GPU culling/indirect
-  draws, bloom/tonemap, windowed + headless modes, optional persistent pipeline cache,
-  benchmark mode, profiling, tests, CI, Docker/devcontainer, and documentation
-  (`docs/ARCHITECTURE.md`, `docs/BENCHMARKING.md`, `docs/RENDERDOC.md`, `README.md`).
+  draws (camera + shadow-caster culling with `--no-shadow-cull` and the `wide` scene preset),
+  bloom/tonemap, windowed + headless modes, optional persistent pipeline cache, benchmark
+  mode, profiling, tests, CI, Docker/devcontainer, and documentation (`docs/ARCHITECTURE.md`,
+  `docs/BENCHMARKING.md`, `docs/RENDERDOC.md`, `README.md`).
 - Verification loop: `ctest --test-dir build --output-on-failure`, the headless smoke test
   (NVIDIA and lavapipe), validation layers clean, and `pre-commit run --all-files`.
 - Known limitations and measured trade-offs are listed in `README.md` and

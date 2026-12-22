@@ -48,11 +48,11 @@ primary way to run windowed mode:
   topological ordering; automatic synchronization2 image/buffer barriers; transient image pool;
   per-pass debug labels; graph compile logic covered by unit tests.
 - **Rendering pipeline (Forward+):**
-  1. Directional shadow map pass (depth-only, PCF).
-  2. Tile-based light-culling compute pass (per-tile visible light lists, bounded light count).
-  3. Depth pre-pass.
-  4. GPU mesh-culling compute pass (frustum cull instance AABBs/spheres → compacted visible
-     instance list + per-mesh indirect draw commands).
+  1. GPU mesh-culling compute passes (camera frustum → visible instance list + indirect
+     commands; shadow frustum → shadow-caster list + shadow indirect commands).
+  2. Directional shadow map pass (depth-only, PCF, drawn from the culled shadow casters).
+  3. Tile-based light-culling compute pass (per-tile visible light lists, bounded light count).
+  4. Depth pre-pass.
   5. Forward PBR pass (metallic-roughness, normal mapping, tile light iteration, HDR RGBA16F).
   6. Bloom (threshold + downsample/upsample chain).
   7. Tonemap (exposure + ACES-style curve) to swapchain or offscreen target.
@@ -71,8 +71,8 @@ primary way to run windowed mode:
   and CPU reference path for culling comparison.
 - **Performance instrumentation:** CPU stage timings, GPU timestamp queries per pass and per
   frame, benchmark CLI producing console summary (avg/min/max/p50/p95/p99) and CSV, plus
-  feature toggles for before/after measurements (`--no-gpu-cull`, `--no-depth-prepass`,
-  `--single-threaded`, `--no-bloom`).
+  feature toggles for before/after measurements (`--no-gpu-cull`, `--no-shadow-cull`,
+  `--no-depth-prepass`, `--single-threaded`, `--no-bloom`).
 - **Tooling & docs:** CMake presets, warnings-as-errors, unit tests via CTest, GitHub Actions CI
   (Linux build + lavapipe headless smoke test, Windows MSVC build), README with build/run
   instructions, architecture documentation, benchmark methodology and measured results with
@@ -298,16 +298,18 @@ vulkan-renderer/
 - `FrameStats`: CPU timings per stage (scene update, culling, graph compile, recording,
   submit, wait) and GPU timestamps per pass + total.
 - `BenchmarkRunner`: warmup frames, N measured frames, collects frame times; outputs console
-  table (avg/min/max/p50/p95/p99, FPS) and CSV (`frame,cpu_ms,gpu_ms,<pass>...`).
-- Reports visible/total instance stats, transient pool stats, and VMA GPU memory totals
+  table (avg/min/max/p50/p95/p99, FPS) and CSV
+  (`frame,cpu_ms,gpu_ms,visible_instances,shadow_casters,total_instances,<pass>_ms...`).
+- Reports visible-instance, shadow-caster, transient pool, and VMA GPU memory stats
   (`--stats`).
 
 ### `app/` & CLI
 
 Flags: `--headless`, `--benchmark`, `--frames N`, `--warmup N`, `--width`, `--height`,
-`--vsync`, `--device <name|index>`, `--scene <name>`, `--instances N`, `--screenshot <path>`,
+`--vsync`, `--device <name|index>`, `--scene <demo|wide>`, `--instances N`, `--screenshot <path>`,
 `--csv <path>`, `--renderdoc <path>`, `--pipeline-cache <path>`, `--validation`, `--stats`,
-`--no-gpu-cull`, `--no-depth-prepass`, `--single-threaded`, `--no-bloom`, `--help`.
+`--no-gpu-cull`, `--no-shadow-cull`, `--no-depth-prepass`, `--single-threaded`, `--no-bloom`,
+`--help`.
 
 Interactive controls: orbit camera (left-drag rotate, wheel zoom, WASD pan, Q/E height,
 `R` reset, `Esc` quit). Screenshots and RenderDoc captures are triggered from the CLI.
@@ -317,10 +319,13 @@ Interactive controls: orbit camera (left-drag rotate, wheel zoom, WASD pan, Q/E 
 ## Render pass order & data flow (per frame)
 
 1. **Scene update** (CPU): camera matrices, light list, instance transforms.
-2. **Shadow pass**: depth-only directional shadow map (dynamic rendering; scene instances).
-3. **Light culling compute**: build per-tile light lists from point lights + camera data.
-4. **Depth prepass**: depth buffer from scene instances.
-5. **Mesh culling compute**: frustum test instances → visible lists + indirect draw counts.
+2. **Culling compute** (or CPU path with `--no-gpu-cull`): reset counters; camera mesh cull +
+   indirect commands; shadow-caster cull against the light frustum + shadow indirect commands
+   (omitted with `--no-shadow-cull`).
+3. **Shadow pass**: depth-only directional shadow map (dynamic rendering; culled casters via
+   shadow indirect draw, or all instances directly with `--no-shadow-cull`).
+4. **Light culling compute**: build per-tile light lists from point lights + camera data.
+5. **Depth prepass**: depth buffer from camera-visible instances.
 6. **Forward PBR pass**: HDR RGBA16F; depth `EQUAL` read-only; tile light loop; shadow map.
 7. **Bloom**: threshold + downsample/upsample chain (transient HDR mips).
 8. **Tonemap**: exposure + ACES → swapchain image or offscreen RGBA8 target.
@@ -349,8 +354,9 @@ frame is fence-synchronized for timestamp readback.
 ## Testing & CI
 
 - **Unit tests (`vr_tests`, CTest):** math conventions (Vulkan 0..1 depth, frustum extraction
-  vs known AABBs, quaternion/matrix equivalence, shadow-fit matrix), render-graph topological
-  sort + barrier/dependency logic, job system.
+  vs known AABBs, shadow-fit matrix and shadow-frustum culling, quaternion/matrix equivalence),
+  render-graph topological sort + barrier/dependency logic, pipeline-cache blob validation,
+  CLI parsing, job system.
 - **Headless smoke test:** `vulkan_renderer --headless --screenshot out.png --frames 3` under
   selected driver (lavapipe via `VK_ICD_FILENAMES`); verifies exit code, PNG output non-empty.
 - **GitHub Actions:** `ubuntu-latest` job installs build deps + Mesa lavapipe, builds, runs
@@ -366,20 +372,22 @@ NVIDIA and lavapipe, windowed and headless screenshots, benchmarks on the RTX 30
 actual outcomes and deviations from the original plan:
 
 - Implemented: forward+ PBR with tiled compute light culling, 2048² PCF shadow map, GPU mesh
-  culling with indirect draws, CPU-culling reference path, HDR bloom + ACES tonemap, render
-  graph with topological sort/barriers/transient pool, parallel per-pass command recording via
-  the job system, GPU timestamps + CPU frame timing + benchmark CSV/percentiles, RenderDoc
-  in-app capture (`--renderdoc`), optional persistent Vulkan pipeline cache
-  (`--pipeline-cache`), swapchain format/composite-alpha/present-mode fallbacks with
-  `oldSwapchain` recreation, CMake presets (Clang/GCC/MSVC), CI workflow, unit tests,
+  culling (camera and shadow frusta) with indirect draws, optional shadow-caster culling
+  (`--no-shadow-cull`) and `wide` scene preset, CPU-culling reference path, HDR bloom + ACES
+  tonemap, render graph with topological sort/barriers/transient pool, parallel per-pass
+  command recording via the job system, GPU timestamps + CPU frame timing + benchmark
+  CSV/percentiles, RenderDoc in-app capture (`--renderdoc`), optional persistent Vulkan
+  pipeline cache (`--pipeline-cache`), swapchain format/composite-alpha/present-mode fallbacks
+  with `oldSwapchain` recreation, CMake presets (Clang/GCC/MSVC), CI workflow, unit tests,
   Docker/devcontainer, benchmark matrix scripts.
 - Deviations / honest limitations: timeline semaphores are not used; the glTF loader imports
   static geometry only (procedural PBR materials are assigned by the demo scene); transient
   images are reused across frames by exact descriptor but not aliased across formats/extents;
   no MSAA; the depth pre-pass was measured slower than disabling it on the included
-  geometry-heavy scenes; parallel command recording and job-system CPU culling were measured
-  slower than their single-threaded equivalents at this pass count/instance count. Details and
-  measured numbers are in `docs/ARCHITECTURE.md` and `docs/BENCHMARKING.md`.
+  geometry-heavy scenes; parallel command recording was measured slower than serial recording
+  at this pass count; shadow-caster culling has no candidates in the default `demo` scene
+  (benefit demonstrated on the `wide` preset). Details and measured numbers are in
+  `docs/ARCHITECTURE.md` and `docs/BENCHMARKING.md`.
 
 ## Milestones
 
