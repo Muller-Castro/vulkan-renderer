@@ -69,8 +69,8 @@ RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
   headers/loader, and GLFW's X11/Wayland build dependencies (GLFW 3.5.1 is fetched by CMake if
   no system 3.5 package is found). Optional: Vulkan validation layers, DXC for shader
   rebuilds, RenderDoc.
-- **Windows build:** Visual Studio 2022 (MSVC) and CMake ≥ 3.24. Running needs only a Vulkan
-  driver — volk loads `vulkan-1.dll` dynamically.
+- **Windows build:** Visual Studio 2022 or newer (MSVC) and CMake ≥ 3.24. Running needs only a
+  Vulkan driver — volk loads `vulkan-1.dll` dynamically.
 
 ### Linux packages (Fedora example)
 
@@ -100,13 +100,15 @@ cmake --build --preset linux-release
 cmake --preset linux-gcc-release
 cmake --build --preset linux-gcc-release
 
-# Windows (Visual Studio 2022, x64)
+# Windows (Visual Studio 2022 or newer, x64)
 cmake --preset windows-msvc
 cmake --build --preset windows-release
 ```
 
 The executable is written to `build/vulkan_renderer` (`build/Release/vulkan_renderer.exe` on
-Windows multi-config builds); shaders and assets are copied next to it automatically.
+Windows multi-config builds); shaders and assets are copied next to it automatically. The
+`windows-msvc` preset lets CMake pick the installed Visual Studio generator, so any Visual
+Studio 2022+ works.
 
 ### Rebuilding shaders (optional)
 

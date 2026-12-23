@@ -41,8 +41,7 @@
     },
     {
       "name": "windows-msvc",
-      "displayName": "Windows MSVC (Visual Studio 2022)",
-      "generator": "Visual Studio 17 2022",
+      "displayName": "Windows MSVC (Visual Studio)",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build"
     }
