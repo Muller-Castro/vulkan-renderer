@@ -40,6 +40,18 @@
       }
     },
     {
+      "name": "linux-asan",
+      "displayName": "Linux Debug (Clang, ASan + UBSan)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
+      }
+    },
+    {
       "name": "windows-msvc",
       "displayName": "Windows MSVC (Visual Studio)",
       "architecture": "x64",
@@ -58,6 +70,10 @@
     {
       "name": "linux-gcc-release",
       "configurePreset": "linux-gcc-release"
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan"
     },
     {
       "name": "windows-debug",

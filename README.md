@@ -118,7 +118,7 @@ is pushed.
 
 ```bash
 sudo dnf install clang cmake ninja-build pkgconf-pkg-config \
-    vulkan-headers vulkan-loader vulkan-loader-devel vulkan-validation-layers \
+    vulkan-headers vulkan-loader vulkan-loader-devel vulkan-validation-layers mesa-vulkan-drivers \
     wayland-devel wayland-protocols-devel libxkbcommon-devel \
     libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXxf86vm-devel
 ```
@@ -141,6 +141,10 @@ cmake --build --preset linux-release
 # GCC release parity build (separate build-gcc directory)
 cmake --preset linux-gcc-release
 cmake --build --preset linux-gcc-release
+
+# Linux debug with AddressSanitizer + UndefinedBehaviorSanitizer (Clang, build-asan)
+cmake --preset linux-asan
+cmake --build --preset linux-asan
 
 # Windows (Visual Studio 2022 or newer, x64)
 cmake --preset windows-msvc
@@ -246,7 +250,9 @@ ctest --test-dir build --output-on-failure
 shadow-frustum culling), render-graph topological sorting and barrier generation, pipeline-cache
 blob validation, CLI parsing, and the job system. GPU-side
 verification uses validation layers (clean on NVIDIA and lavapipe), the headless smoke test,
-and screenshot comparison across the GPU-cull, CPU-cull, and single-threaded paths.
+and screenshot comparison across the GPU-cull, CPU-cull, and single-threaded paths. CI also
+builds the `linux-asan` preset (Clang AddressSanitizer + UndefinedBehaviorSanitizer) and runs
+the unit tests and headless smoke test under it.
 
 ## Performance
 

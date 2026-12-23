@@ -41,6 +41,7 @@ headers/loader, optional validation layers and DXC, GLFW build dependencies). Th
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 cmake --preset linux-release && cmake --build --preset linux-release
+cmake --preset linux-asan && cmake --build --preset linux-asan   # Clang ASan + UBSan
 
 # Tests
 ctest --test-dir build --output-on-failure
