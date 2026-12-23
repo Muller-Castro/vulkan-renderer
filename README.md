@@ -36,6 +36,12 @@ from the extracted directory.
 **Windows (x64):**
 
 ```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.ps1 | Invoke-Expression
+```
+
+Or save the script to a file first and then run it:
+
+```powershell
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.ps1" -OutFile install.ps1; .\install.ps1
 ```
 
