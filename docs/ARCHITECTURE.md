@@ -30,7 +30,7 @@ layout/sets and frame-slot resources.
 - **`VulkanContext`** — volk-based instance/device bootstrap. Device selection prefers a
   discrete GPU, filters by `--device` (substring or index), validates Vulkan 1.3 features
   (`synchronization2`, dynamic rendering, `shaderSampledImageArrayDynamicIndexing`,
-  `multiDrawIndirect`, `samplerAnisotropy`) and supports a graphics+compute queue family.
+  `multiDrawIndirect`) and supports a graphics+compute queue family.
   Requests `VK_EXT_debug_utils` when available; validation layers are enabled by `--validation`
   or by default in debug builds. Logs the selected device, driver name/info and API version.
 - **`Window`** — GLFW wrapper (`GLFW_NO_API`), Wayland/X11/Windows surface creation, resize and
