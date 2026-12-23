@@ -29,6 +29,10 @@ function Invoke-Benchmark {
     $log = Join-Path $OutDir "$Name.txt"
     & $bin --benchmark --frames $Frames --warmup $Warmup --csv $csv @ExtraArgs |
         Tee-Object -FilePath $log
+    # Windows PowerShell 5.1 does not throw on a nonzero native exit with ErrorActionPreference=Stop.
+    if ($LASTEXITCODE -ne 0) {
+        throw "error: benchmark '$Name' failed with exit code $LASTEXITCODE"
+    }
 }
 
 Invoke-Benchmark "baseline-553-720"
