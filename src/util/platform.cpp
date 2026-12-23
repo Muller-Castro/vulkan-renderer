@@ -16,6 +16,33 @@
 
 namespace util {
 
+namespace {
+
+std::filesystem::path dataDirFromEnvironment() {
+#ifdef _WIN32
+    constexpr const wchar_t* kVariable = L"VR_DATA_DIR";
+    const DWORD required = GetEnvironmentVariableW(kVariable, nullptr, 0);
+    if (required == 0) {
+        return {};
+    }
+    std::wstring value(required, L'\0');
+    const DWORD written = GetEnvironmentVariableW(kVariable, value.data(), required);
+    if (written == 0 || written >= required) {
+        return {};
+    }
+    value.resize(written);
+    return std::filesystem::path(value);
+#else
+    const char* value = std::getenv("VR_DATA_DIR");
+    if (value == nullptr || value[0] == '\0') {
+        return {};
+    }
+    return std::filesystem::path(value);
+#endif
+}
+
+} // namespace
+
 std::filesystem::path executableDir() {
 #ifdef _WIN32
     std::wstring buffer(32768, L'\0');
@@ -37,8 +64,9 @@ std::filesystem::path resolveDataPath(std::string_view relativePath) {
     const std::filesystem::path relative(relativePath);
     std::vector<std::filesystem::path> candidates;
 
-    if (const char* envDir = std::getenv("VR_DATA_DIR"); envDir != nullptr && envDir[0] != '\0') {
-        candidates.emplace_back(std::filesystem::path(envDir) / relative);
+    const std::filesystem::path envDir = dataDirFromEnvironment();
+    if (!envDir.empty()) {
+        candidates.emplace_back(envDir / relative);
     }
     const std::filesystem::path exeDir = executableDir();
     candidates.push_back(exeDir / relative);
