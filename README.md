@@ -148,7 +148,7 @@ just smoke
 | `--headless` | Render offscreen without a window or surface |
 | `--screenshot <path>` | Write a PNG screenshot (captured on the final rendered frame) |
 | `--frames <n>` | Number of frames to render (headless default 3; benchmark default 300) |
-| `--width <n>`, `--height <n>` | Render resolution (default 1280×720) |
+| `--width <n>`, `--height <n>` | Render resolution (default 1280×720; must fit the device `maxImageDimension2D`) |
 | `--benchmark` | Headless benchmark mode with warmup and percentile summary |
 | `--warmup <n>` | Benchmark warmup frames (default 30) |
 | `--csv <path>` | Write per-frame benchmark CSV |

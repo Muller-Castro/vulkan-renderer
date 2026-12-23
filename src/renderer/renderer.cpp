@@ -81,6 +81,16 @@ void Renderer::init(Config config) {
         targetExtent_ = { config.width, config.height };
     }
 
+    // Headless extents come straight from the CLI, so reject anything the device cannot
+    // allocate before creating images and per-tile buffers (a huge extent otherwise stalls
+    // inside the allocator instead of failing fast).
+    const uint32_t maxDimension = context_->deviceProperties().limits.maxImageDimension2D;
+    if (targetExtent_.width == 0 || targetExtent_.height == 0 || targetExtent_.width > maxDimension ||
+            targetExtent_.height > maxDimension) {
+        util::fatal("Render resolution {}x{} is outside the device limit of {}x{} (maxImageDimension2D)",
+                targetExtent_.width, targetExtent_.height, maxDimension, maxDimension);
+    }
+
     uploadScene();
     createShadowMap();
 
