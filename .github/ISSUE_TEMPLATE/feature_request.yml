@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest an improvement or new rendering feature
+labels: [enhancement]
+
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What is missing or could be better, and why does it matter?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the behavior or feature you would like. If it changes rendering output, mention what should look different and how it could be verified.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any other approaches or workarounds.
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      description: Does this fit the core scope, stretch goals, or non-goals listed in docs/PLAN.md?
+      options:
+        - Core scope (docs/PLAN.md)
+        - Stretch goal (docs/PLAN.md)
+        - Out of scope / unsure
+    validations:
+      required: true

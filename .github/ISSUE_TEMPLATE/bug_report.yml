@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a reproducible bug in vulkan-renderer
+labels: [bug]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please include as much detail as you can — exact command-line
+        flags, scene preset, GPU/driver details and validation-layer output make issues much
+        easier to reproduce and fix.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command line / flags, scene preset and resolution.
+      placeholder: |
+        1. ./build/vulkan_renderer --headless --frames 3 --screenshot out.png --stats
+        2. Open out.png / observe the console output
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: System information
+      description: OS, GPU model, driver version, Vulkan API version, build preset, and whether validation layers were enabled.
+      placeholder: Linux 6.x / Windows 11 - NVIDIA GeForce RTX 3060 - driver 620.85.02 - Vulkan 1.4.357 - linux-release
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: Paste relevant console output, validation-layer messages or screenshots (prefer code blocks over screenshots of text). A RenderDoc capture reference is welcome too.
+      render: text
