@@ -11,9 +11,12 @@
 # Headless run (works without a GPU; software Vulkan correctness only):
 #   docker run --rm vulkan-renderer --headless --screenshot /tmp/out.png --frames 3
 #
-# GPU run on Linux hosts (pass through a DRM render node; NVIDIA also needs
-# nvidia-container-toolkit):
-#   docker run --rm --device /dev/dri --group-add video vulkan-renderer ...
+# GPU run on Linux hosts:
+#   AMD/Intel (Mesa in the image talks to the DRM render node):
+#     docker run --rm --device /dev/dri --group-add render vulkan-renderer ...
+#   NVIDIA (needs nvidia-container-toolkit / CDI on the host):
+#     docker run --rm --device nvidia.com/gpu=all \
+#         -e NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute vulkan-renderer ...
 
 FROM ubuntu:24.04 AS builder
 
@@ -73,8 +76,11 @@ FROM ubuntu:24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# libegl1 is loaded by NVIDIA's Vulkan ICD (libGLX_nvidia) during initialization, even for
+# headless runs; without it the NVIDIA ICD fails to initialize and Vulkan falls back to lavapipe.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    libegl1 \
     libvulkan1 \
     mesa-vulkan-drivers \
     libx11-6 \

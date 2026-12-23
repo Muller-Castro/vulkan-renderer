@@ -26,8 +26,9 @@ primary way to run windowed mode:
   with a real GPU and a window.
 - **Inside a container**, `--headless` (screenshots, benchmarks, smoke tests) works without a
   display server. Lavapipe (software Vulkan) works everywhere for correctness checks; on
-  Linux hosts a hardware GPU can be passed through (`--device /dev/dri`, plus
-  `nvidia-container-toolkit` for NVIDIA) for headless GPU runs.
+  Linux hosts a hardware GPU can be passed through for headless GPU runs (`--device /dev/dri
+  --group-add render` for AMD/Intel Mesa; `--device nvidia.com/gpu=all` with
+  `nvidia-container-toolkit`/CDI for NVIDIA).
 - **Windowed output inside Docker / Dev Containers** would require forwarding an X11 or
   Wayland display socket together with the GPU device; this is fragile and not a supported
   workflow. Docker Desktop on Windows/macOS does not provide Vulkan GPU passthrough.

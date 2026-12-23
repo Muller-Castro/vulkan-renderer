@@ -172,6 +172,31 @@ just smoke
 | `--pipeline-cache <path>` | Persist the Vulkan pipeline cache to disk between runs |
 | `--help`, `-h` | Show usage |
 
+## Docker
+
+A multi-stage `Dockerfile` builds the renderer, runs unit tests and a lavapipe smoke test, and
+produces a runtime image with the binary, shaders and assets (Ubuntu 24.04, non-root user).
+
+```bash
+docker build -t vulkan-renderer .
+
+# Headless render using software Vulkan (lavapipe) — correctness only, works without a GPU
+docker run --rm vulkan-renderer --headless --frames 3 --screenshot /tmp/out.png
+
+# GPU passthrough — AMD/Intel (Mesa in the image talks to the DRM render node)
+docker run --rm --device /dev/dri --group-add render vulkan-renderer \
+    --headless --frames 3 --screenshot /tmp/out.png --stats
+
+# GPU passthrough — NVIDIA (needs nvidia-container-toolkit / CDI on the host)
+docker run --rm --device nvidia.com/gpu=all \
+    -e NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute \
+    vulkan-renderer --headless --frames 3 --screenshot /tmp/out.png --stats
+```
+
+With GPU passthrough the log shows `Using GPU 0: <GPU name>` instead of `llvmpipe` and `--stats`
+reports real GPU frame timings. Verified with an NVIDIA GeForce RTX 3060 (driver 620.85.02,
+`--device nvidia.com/gpu=all`, Docker 29 CDI).
+
 ## Tests
 
 ```bash
