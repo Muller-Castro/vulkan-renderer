@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Downloads and installs a prebuilt vulkan-renderer release for Linux (x86_64).
 #
-# Usage:
+# Usage (choose one):
+#
+#   # Download and run directly
 #   curl -fsSL https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.sh | bash
+#
+#   # Or from a clone of this repository
 #   ./scripts/install.sh
 #
 # Environment variables:

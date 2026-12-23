@@ -1,8 +1,15 @@
 # Downloads and installs a prebuilt vulkan-renderer release for Windows (x64).
 #
-# Usage:
-#   Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.ps1" -OutFile install.ps1
-#   .\install.ps1
+# Usage (choose one):
+#
+#   # Download and run directly (no file is saved)
+#   Invoke-RestMethod https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.ps1 | Invoke-Expression
+#
+#   # Or download to a file and run it
+#   Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.ps1" -OutFile install.ps1; .\install.ps1
+#
+#   # Or from a clone of this repository
+#   .\scripts\install.ps1
 #
 # Environment variables (optional):
 #   VULKAN_RENDERER_REPO         GitHub repository (default: Muller-Castro/vulkan-renderer)
