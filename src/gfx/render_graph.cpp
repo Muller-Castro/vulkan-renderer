@@ -437,6 +437,11 @@ void RenderGraph::compileBarriers(const std::vector<uint32_t>& order) {
             if (access.write) {
                 image.writeStage = access.stage;
                 image.writeAccess = access.access;
+            } else {
+                // The write has now been synchronized to a reader; later readers chain off
+                // the previous read instead of re-barriering against the stale write.
+                image.writeStage = VK_PIPELINE_STAGE_2_NONE;
+                image.writeAccess = VK_ACCESS_2_NONE;
             }
             image.lastPass = static_cast<int>(position);
         }
@@ -477,6 +482,9 @@ void RenderGraph::compileBarriers(const std::vector<uint32_t>& order) {
             if (access.write) {
                 buffer.writeStage = access.stage;
                 buffer.writeAccess = access.access;
+            } else {
+                buffer.writeStage = VK_PIPELINE_STAGE_2_NONE;
+                buffer.writeAccess = VK_ACCESS_2_NONE;
             }
         }
 

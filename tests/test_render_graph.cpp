@@ -110,3 +110,57 @@ TEST_CASE(render_graph_transitions_present_image_final_layout) {
         CHECK(finalBarriers.front().dstStage == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
     }
 }
+
+TEST_CASE(render_graph_does_not_rebarrier_reads_against_stale_write) {
+    RenderGraph graph;
+    const auto buffer = graph.importBuffer("data", reinterpret_cast<VkBuffer>(0x1), 256);
+
+    graph.addComputePass(
+            "write", [&](RenderGraph::PassBuilder& builder) { builder.writeBuffer(buffer, BufferUsage::StorageWrite); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+    graph.addComputePass(
+            "read_a", [&](RenderGraph::PassBuilder& builder) { builder.readBuffer(buffer, BufferUsage::StorageRead); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+    graph.addComputePass(
+            "read_b", [&](RenderGraph::PassBuilder& builder) { builder.readBuffer(buffer, BufferUsage::StorageRead); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+
+    graph.compile();
+    const auto& passes = graph.compiledPasses();
+    CHECK(passes.size() == 3);
+    // The first reader synchronizes the write.
+    CHECK(passes[1].bufferBarriers.size() == 1);
+    if (!passes[1].bufferBarriers.empty()) {
+        CHECK(passes[1].bufferBarriers.front().srcStage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+        CHECK(passes[1].bufferBarriers.front().srcAccess == VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    }
+    // The second reader is in the same stage after the first, so no barrier is needed.
+    CHECK(passes[2].bufferBarriers.empty());
+}
+
+TEST_CASE(render_graph_image_reads_do_not_rebarrier_against_stale_write) {
+    RenderGraph graph;
+    const ImageDesc desc{ VK_FORMAT_R32G32B32A32_SFLOAT, { 64, 64 }, VK_IMAGE_USAGE_STORAGE_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_SAMPLE_COUNT_1_BIT };
+    const auto image = graph.createImage("storage", desc);
+
+    graph.addComputePass(
+            "write", [&](RenderGraph::PassBuilder& builder) { builder.writeImage(image, ImageUsage::StorageWrite); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+    graph.addComputePass(
+            "read_a", [&](RenderGraph::PassBuilder& builder) { builder.readImage(image, ImageUsage::StorageRead); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+    graph.addComputePass(
+            "read_b", [&](RenderGraph::PassBuilder& builder) { builder.readImage(image, ImageUsage::StorageRead); },
+            [](VkCommandBuffer, const RenderGraph&) {});
+
+    graph.compile();
+    const auto& passes = graph.compiledPasses();
+    CHECK(passes.size() == 3);
+    // First use of a transient image transitions UNDEFINED -> GENERAL.
+    CHECK(passes[0].imageBarriers.size() == 1);
+    // read_a synchronizes the write (same GENERAL layout, same stage).
+    CHECK(passes[1].imageBarriers.size() == 1);
+    // read_b chains off read_a in the same stage, so no extra barrier is needed.
+    CHECK(passes[2].imageBarriers.empty());
+}
