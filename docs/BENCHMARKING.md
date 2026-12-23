@@ -12,11 +12,11 @@ hardware, driver, API version, resolution, scene and settings stated.
 - **CPU / OS:** 16 logical CPUs, Fedora Linux 44, Clang 22.1.8, Release build (`-O3`)
 - **Renderer:** `vulkan-renderer` at commit for this document, 1280×720 unless noted
 - **Scenes:**
-  - `demo` (default) — procedural 64×64 ground plane, 12 pillars, 4 pedestals, 16 ring
-    spheres, 8 floating spheres, 32 point lights, one shadowed directional light, 12
-    procedural PBR textures, 4 meshes; 553 total instances at default (512 robot heads), or
-    4137 total instances with `--instances 4096`. All instances lie inside the shadow map's
-    fitted bounds.
+  - `demo` (default) — procedural 64×64 ground plane, 12 pillars, 4 pedestals (each topped
+    with a robot head), 16 ring spheres, 8 floating spheres, 32 point lights, one shadowed
+    directional light, 12 procedural PBR textures, 4 meshes; 553 total instances at default
+    (512 robot heads), or 4137 total instances with `--instances 4096`. All instances lie
+    inside the shadow map's fitted bounds.
   - `wide` (`--scene wide`) — same central arena with a 256×256 ground and 4096 robot heads
     (default for this preset) spread over a 220-unit field (±110); 4137 total instances. The
     directional shadow map remains fitted to the central ±32 arena, so most instances fall

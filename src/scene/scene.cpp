@@ -9,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -150,6 +151,29 @@ Scene buildDemoScene(const SceneBuildOptions& options) {
 
     std::vector<std::vector<InstanceData>> grouped(scene.meshes.size());
 
+    // Contact clearance keeps the bottom faces of boxes off the ground plane so they do not
+    // z-fight with the floor underneath.
+    constexpr float kGroundClearance = 0.02F;
+
+    struct PedestalSpec {
+        float x;
+        float z;
+    };
+    constexpr uint32_t kPedestalCount = 4;
+    constexpr float kPedestalOffset = 4.5F;
+    constexpr float kPedestalScaleXZ = 1.4F;
+    constexpr float kPedestalScaleY = 0.5F;
+    constexpr float kPedestalHalfExtent = kPedestalScaleXZ * 0.5F;
+    constexpr float kPedestalHalfHeight = kPedestalScaleY * 0.5F;
+    constexpr std::array<PedestalSpec, kPedestalCount> kPedestals = { {
+            { -kPedestalOffset, -kPedestalOffset },
+            { -kPedestalOffset, kPedestalOffset },
+            { kPedestalOffset, -kPedestalOffset },
+            { kPedestalOffset, kPedestalOffset },
+    } };
+    const float pedestalCenterY = kPedestalHalfHeight + kGroundClearance;
+    const float pedestalTopY = pedestalCenterY + kPedestalHalfHeight;
+
     // Ground.
     grouped[groundMesh].push_back(makeInstance(meshData[groundMesh], groundMesh, 0, glm::mat4(1.0F)));
 
@@ -158,18 +182,16 @@ Scene buildDemoScene(const SceneBuildOptions& options) {
     for (uint32_t i = 0; i < kPillarCount; ++i) {
         const float angle = static_cast<float>(i) / static_cast<float>(kPillarCount) * glm::two_pi<float>();
         const float radius = 28.0F;
-        const glm::vec3 position(std::cos(angle) * radius, 3.0F, std::sin(angle) * radius);
+        const glm::vec3 position(std::cos(angle) * radius, 3.0F + kGroundClearance, std::sin(angle) * radius);
         const glm::vec3 scale(1.5F, 6.0F, 1.5F);
         grouped[cubeMesh].push_back(
                 makeInstance(meshData[cubeMesh], cubeMesh, 1, makeTransform(position, -angle, scale)));
     }
     // Pedestals in the center area.
-    for (int ix = -1; ix <= 1; ix += 2) {
-        for (int iz = -1; iz <= 1; iz += 2) {
-            const glm::vec3 position(static_cast<float>(ix) * 4.5F, 0.25F, static_cast<float>(iz) * 4.5F);
-            grouped[cubeMesh].push_back(
-                    makeInstance(meshData[cubeMesh], cubeMesh, 1, makeTransform(position, 0.0F, { 2.2F, 0.5F, 2.2F })));
-        }
+    for (const PedestalSpec& pedestal : kPedestals) {
+        const glm::vec3 position(pedestal.x, pedestalCenterY, pedestal.z);
+        grouped[cubeMesh].push_back(makeInstance(meshData[cubeMesh], cubeMesh, 1,
+                makeTransform(position, 0.0F, { kPedestalScaleXZ, kPedestalScaleY, kPedestalScaleXZ })));
     }
 
     // Spheres: ring on the ground and a few floating ones.
@@ -193,25 +215,60 @@ Scene buildDemoScene(const SceneBuildOptions& options) {
 
     // Robot heads scattered in a deterministic grid across the platform. The wide preset
     // spreads a larger default field across a 220-unit area, most of it outside the +/-32
-    // shadow-covered arena, to exercise shadow-caster culling.
+    // shadow-covered arena, to exercise shadow-caster culling. One head per pedestal is
+    // placed on top of the cube, so the grid skips cells that would intersect a pedestal.
     const uint32_t robotCount =
             options.instancesOverride >= 0 ? static_cast<uint32_t>(options.instancesOverride) : (wide ? 4096u : 512u);
     const float gridExtent = wide ? 220.0F : 46.0F;
-    if (robotCount > 0) {
+    const uint32_t pedestalHeads = std::min(robotCount, kPedestalCount);
+    const uint32_t gridRobotCount = robotCount - pedestalHeads;
+    if (gridRobotCount > 0) {
         const uint32_t columns = static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<double>(robotCount))));
         const float spacing = gridExtent / static_cast<float>(std::max(columns, 2U) - 1U);
-        for (uint32_t i = 0; i < robotCount; ++i) {
-            const uint32_t gx = i % columns;
-            const uint32_t gz = i / columns;
+        const float robotRadius = meshData[robotMesh].bounds.radius();
+        const auto overlapsPedestal = [&](float x, float z, float scale) {
+            const float padding = robotRadius * scale + 0.02F;
+            for (const PedestalSpec& pedestal : kPedestals) {
+                if (std::abs(x - pedestal.x) < kPedestalHalfExtent + padding &&
+                        std::abs(z - pedestal.z) < kPedestalHalfExtent + padding) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const uint32_t gridCells = columns * columns;
+        uint32_t placed = 0;
+        for (uint32_t candidate = 0; placed < gridRobotCount; ++candidate) {
+            uint32_t gx = candidate % columns;
+            int32_t gz = static_cast<int32_t>(candidate / columns);
+            if (candidate >= gridCells) {
+                // Fill any replacement cells on the far side of the grid instead of extending
+                // toward the camera, keeping visibility/overdraw stable for dense scenes.
+                const uint32_t extra = candidate - gridCells;
+                gx = extra % columns;
+                gz = -1 - static_cast<int32_t>(extra / columns);
+            }
             const float x = (static_cast<float>(gx) - (static_cast<float>(columns) - 1.0F) * 0.5F) * spacing;
             const float z = (static_cast<float>(gz) - (static_cast<float>(columns) - 1.0F) * 0.5F) * spacing;
-            const float y = 0.42F + hash01(i, 3) * 0.18F;
-            const float yaw = hash01(i, 7) * glm::two_pi<float>();
-            const float scale = 0.34F + hash01(i, 11) * 0.14F;
+            const float yaw = hash01(candidate, 7) * glm::two_pi<float>();
+            const float scale = 0.34F + hash01(candidate, 11) * 0.14F;
+            if (overlapsPedestal(x, z, scale)) {
+                continue;
+            }
+            const float y = 0.42F + hash01(candidate, 3) * 0.18F;
             const glm::mat4 transform =
                     makeTransform({ x, y, z }, yaw, glm::vec3(scale)); // robot head model height ~2 units
             grouped[robotMesh].push_back(makeInstance(meshData[robotMesh], robotMesh, 4, transform));
+            ++placed;
         }
+    }
+    const float robotModelMinY = meshData[robotMesh].bounds.min.y;
+    for (uint32_t i = 0; i < pedestalHeads; ++i) {
+        const float yaw = hash01(i, 7) * glm::two_pi<float>();
+        const float scale = 0.42F + hash01(i, 11) * 0.06F;
+        const float y = pedestalTopY - robotModelMinY * scale;
+        const glm::mat4 transform = makeTransform({ kPedestals[i].x, y, kPedestals[i].z }, yaw, glm::vec3(scale));
+        grouped[robotMesh].push_back(makeInstance(meshData[robotMesh], robotMesh, 4, transform));
     }
 
     // Concatenate instances grouped by mesh so each mesh owns a contiguous instance range.
