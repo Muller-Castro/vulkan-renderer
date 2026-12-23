@@ -96,7 +96,9 @@ GpuAllocator::Buffer GpuAllocator::createHostBuffer(VkDeviceSize size, VkBufferU
 GpuAllocator::Buffer GpuAllocator::createDeviceBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags usage) {
     Buffer staging = createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_AUTO,
             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, true);
-    std::memcpy(staging.mapped, data, static_cast<size_t>(size));
+    if (size > 0) {
+        std::memcpy(staging.mapped, data, static_cast<size_t>(size));
+    }
 
     Buffer destination = createBuffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO, 0, false);
 

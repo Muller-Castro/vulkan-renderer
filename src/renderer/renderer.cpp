@@ -504,6 +504,9 @@ GpuAllocator::Image Renderer::uploadTexture(const TextureData& texture) {
 }
 
 void Renderer::uploadScene() {
+    if (scene_.textures.empty()) {
+        util::fatal("Scene has no textures; the forward pass requires at least one");
+    }
     if (scene_.textures.size() > kMaxTextures) {
         util::fatal(
                 "Scene uses {} textures, exceeding the {} texture slot limit", scene_.textures.size(), kMaxTextures);
@@ -647,9 +650,10 @@ void Renderer::createFrameSlots() {
         slot.meshCounters =
                 allocator_->createBuffer(static_cast<VkDeviceSize>(std::max(meshCount_, 1U)) * sizeof(uint32_t),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO);
+        // Written by the cull compute shader (or the CPU fallback) and read back by the host.
         slot.cullStats = allocator_->createBuffer(2 * sizeof(uint32_t),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
-                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, true);
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, true);
         slot.statsMapped = static_cast<uint32_t*>(slot.cullStats.mapped);
 
         slot.shadowVisibleInstances =
@@ -667,7 +671,7 @@ void Renderer::createFrameSlots() {
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO);
         slot.shadowCullStats = allocator_->createBuffer(2 * sizeof(uint32_t),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
-                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, true);
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, true);
         slot.shadowStatsMapped = static_cast<uint32_t*>(slot.shadowCullStats.mapped);
 
         createSlotTileBuffers(slot, targetExtent_);
