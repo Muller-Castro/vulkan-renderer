@@ -66,6 +66,13 @@ TEST_CASE(cli_rejects_invalid_arguments) {
     result = parse({ "vulkan-renderer", "--vsync", "maybe" }, options);
     CHECK(!result.first);
 
+    result = parse({ "vulkan-renderer", "--scene", "bogus" }, options);
+    CHECK(!result.first);
+
+    result = parse({ "vulkan-renderer", "--scene", "wide" }, options);
+    CHECK(result.first);
+    CHECK(options.scene == "wide");
+
     result = parse({ "vulkan-renderer", "positional" }, options);
     CHECK(!result.first);
 }

@@ -168,6 +168,10 @@ bool tryParseArguments(int argc, const char* const* argv, CliOptions& options, s
             if (arg == "--device") {
                 options.device = std::string(value);
             } else if (arg == "--scene") {
+                if (value != "demo" && value != "wide") {
+                    error = std::format("Invalid value '{}' for --scene (available: demo, wide)", value);
+                    return false;
+                }
                 options.scene = std::string(value);
             } else if (arg == "--screenshot") {
                 options.screenshot = std::string(value);
