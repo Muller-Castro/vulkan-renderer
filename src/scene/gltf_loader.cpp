@@ -12,7 +12,7 @@
 
 namespace {
 
-void appendNode(cgltf_node* node, const glm::mat4& parentTransform, MeshData& mesh, bool& ok) {
+void appendNode(cgltf_node* node, const glm::mat4& parentTransform, MeshData& mesh) {
     if (node == nullptr) {
         return;
     }
@@ -81,9 +81,8 @@ void appendNode(cgltf_node* node, const glm::mat4& parentTransform, MeshData& me
     }
 
     for (cgltf_size childIndex = 0; childIndex < node->children_count; ++childIndex) {
-        appendNode(node->children[childIndex], world, mesh, ok);
+        appendNode(node->children[childIndex], world, mesh);
     }
-    ok = true;
 }
 
 } // namespace
@@ -102,14 +101,13 @@ MeshData loadGltfMesh(const std::filesystem::path& path) {
     }
 
     MeshData mesh;
-    bool ok = false;
     if (data->scene != nullptr) {
         for (cgltf_size nodeIndex = 0; nodeIndex < data->scene->nodes_count; ++nodeIndex) {
-            appendNode(data->scene->nodes[nodeIndex], glm::mat4(1.0F), mesh, ok);
+            appendNode(data->scene->nodes[nodeIndex], glm::mat4(1.0F), mesh);
         }
     } else {
         for (cgltf_size nodeIndex = 0; nodeIndex < data->nodes_count; ++nodeIndex) {
-            appendNode(&data->nodes[nodeIndex], glm::mat4(1.0F), mesh, ok);
+            appendNode(&data->nodes[nodeIndex], glm::mat4(1.0F), mesh);
         }
     }
     cgltf_free(data);

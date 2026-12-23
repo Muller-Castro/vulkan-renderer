@@ -231,7 +231,7 @@ vulkan-renderer/
 - `VulkanContext`: volk init, instance creation, optional validation/debug-utils, physical
   device selection (prefer discrete GPU; CLI override by name substring or index), logical
   device with enabled features (synchronization2, dynamic rendering, `multiDrawIndirect`,
-  `shaderSampledImageArrayDynamicIndexing`, sampler anisotropy), graphics/compute queue.
+  `shaderSampledImageArrayDynamicIndexing`), graphics/compute queue.
 - `Window`: GLFW wrapper (`GLFW_NO_API`), surface creation for Wayland/X11/Windows, resize
   callbacks, mode switch for headless (no window/surface). Interactive camera input.
 - `Swapchain`: surface format/present mode selection, image views, acquire/present, recreate.
