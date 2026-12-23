@@ -17,6 +17,11 @@ public:
     void shutdown();
 
     void reset(VkCommandBuffer cmd);
+    // Splits reset() into its host and command-buffer halves so the host-side query counter
+    // can be cleared before parallel recording begins; otherwise a late reset would race with
+    // concurrent writeTimestampAt() updates and undercount the recorded queries.
+    void resetCounter();
+    void recordPoolReset(VkCommandBuffer cmd);
     void writeTimestamp(VkCommandBuffer cmd, VkPipelineStageFlags2 stage);
     void writeTimestampAt(VkCommandBuffer cmd, VkPipelineStageFlags2 stage, uint32_t queryIndex);
     uint32_t usedQueries() const { return used_.load(std::memory_order_acquire); }

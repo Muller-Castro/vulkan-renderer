@@ -37,7 +37,15 @@ void GpuTimer::shutdown() {
 }
 
 void GpuTimer::reset(VkCommandBuffer cmd) {
+    resetCounter();
+    recordPoolReset(cmd);
+}
+
+void GpuTimer::resetCounter() {
     used_.store(0, std::memory_order_relaxed);
+}
+
+void GpuTimer::recordPoolReset(VkCommandBuffer cmd) {
     vkCmdResetQueryPool(cmd, pool_, 0, maxQueries_);
 }
 

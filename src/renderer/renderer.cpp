@@ -1472,6 +1472,7 @@ bool Renderer::renderFrame(
         for (size_t i = 0; i < taskCount; ++i) {
             VK_CHECK(vkResetCommandPool(device, slot.passCommandPools[i], 0));
         }
+        slot.timer.resetCounter();
         jobs_->parallelFor(static_cast<uint32_t>(taskCount), 1, [&](uint32_t task) {
             VkCommandBuffer cmd = slot.passCommandBuffers[task];
             VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -1479,7 +1480,7 @@ bool Renderer::renderFrame(
             VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
             if (task < passCount) {
                 if (task == 0) {
-                    slot.timer.reset(cmd);
+                    slot.timer.recordPoolReset(cmd);
                     slot.timer.writeTimestampAt(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0);
                 }
                 graph.recordPass(cmd, task, &context_->debug(), &slot.timer);
