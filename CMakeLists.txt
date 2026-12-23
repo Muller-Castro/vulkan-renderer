@@ -33,6 +33,7 @@ target_include_directories(vr_deps PUBLIC
     ${CMAKE_SOURCE_DIR}/third_party/cgltf
     ${CMAKE_SOURCE_DIR}/third_party/stb
     ${CMAKE_SOURCE_DIR}/third_party/glm
+    ${VR_VULKAN_INCLUDE_DIR}
 )
 target_compile_definitions(vr_deps PUBLIC VK_NO_PROTOTYPES)
 if(MSVC)

@@ -19,9 +19,10 @@ structural changes; it is the source of truth for scope.
   software Vulkan driver (Mesa lavapipe) for CI smoke tests; never present software-rendering
   results as GPU performance.
 - Dependencies: GLFW via CMake `FetchContent` (pinned tag) with `find_package` fallback;
-  volk, VMA, stb_image, stb_image_write, cgltf, and GLM vendored in `third_party/` with their
-  license files. No git submodules. Do not modify vendored code; update via a clear vendoring
-  commit with upstream version/license noted.
+  Vulkan headers from the system/SDK or a pinned `FetchContent` fallback; volk, VMA,
+  stb_image, stb_image_write, cgltf, and GLM vendored in `third_party/` with their license
+  files. No git submodules. Do not modify vendored code; update via a clear vendoring commit
+  with upstream version/license noted.
 - Shaders: HLSL compiled to SPIR-V with DXC; committed SPIR-V lives in `shaders/compiled/`
   and is the default runtime source. Rebuilding shaders via CMake is optional and requires
   DXC.
