@@ -1,5 +1,7 @@
 # vulkan-renderer
 
+[![CI](https://github.com/Muller-Castro/vulkan-renderer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Muller-Castro/vulkan-renderer/actions/workflows/ci.yml)
+
 A from-scratch **C++20 / Vulkan 1.3** real-time renderer: a render graph with automatic
 synchronization, forward+ PBR lighting, shadow mapping, HDR bloom and tone mapping, compute
 mesh culling with indirect draws, tiled compute light culling, multithreaded command recording,
