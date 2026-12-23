@@ -212,6 +212,7 @@ Lavapipe runs are correctness/smoke tests only and are not reported as GPU perfo
 - [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md) — methodology, measured tables, analysis.
 - [`docs/RENDERDOC.md`](docs/RENDERDOC.md) — capture workflow and what to inspect.
 - [`docs/PLAN.md`](docs/PLAN.md) — development plan and scope.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — contribution guide: setup, commit conventions, definition of done.
 - [`AGENTS.md`](AGENTS.md) — contributor/agent conventions.
 
 ## Repository layout
