@@ -92,8 +92,10 @@ docs/             PLAN.md, ARCHITECTURE.md, BENCHMARKING.md, RENDERDOC.md, image
 
 ## Working conventions
 
-- Work in small, coherent, self-contained commits with clear imperative messages; keep
-  unrelated changes out. Every commit should build and pass tests.
+- Work in small, coherent, self-contained commits using
+  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) subjects
+  (`type(scope): summary`); keep unrelated changes out. Every commit should build and pass
+  tests. See `CONTRIBUTING.md`.
 - Keep the implementation within the agreed scope in `docs/PLAN.md`. Check before taking on
   stretch goals or changing architecture.
 - Leave the tree in a working state: format, tests, and the headless smoke test pass before
