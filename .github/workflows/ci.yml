@@ -65,6 +65,41 @@ jobs:
       - name: Unit tests (GCC)
         run: ctest --test-dir build-gcc --output-on-failure
 
+  sanitizers:
+    name: Linux (Clang ASan + UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-rt-18-dev cmake ninja-build pkg-config \
+            libvulkan-dev vulkan-tools mesa-vulkan-drivers \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxxf86vm-dev
+      - name: Configure and build (ASan + UBSan)
+        run: |
+          cmake --preset linux-asan
+          cmake --build --preset linux-asan
+      - name: Unit tests (ASan + UBSan + LSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+        run: ctest --test-dir build-asan --output-on-failure
+      - name: Headless lavapipe smoke test (ASan + UBSan)
+        env:
+          # The Vulkan loader leaves one allocation behind at instance teardown, so leak
+          # detection stays on for vr_tests and is disabled for the driver-backed smoke run.
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)
+          VK_ICD_FILENAMES="$ICD" ./build-asan/vulkan_renderer --headless --frames 2 --width 640 --height 360 \
+            --screenshot smoke.png
+          test -s smoke.png
+
   windows:
     name: Windows (MSVC)
     runs-on: windows-latest
@@ -77,5 +112,7 @@ jobs:
         run: |
           cmake --preset windows-msvc
           cmake --build --preset windows-release
+      - name: Smoke test the executable
+        run: ./build/Release/vulkan_renderer.exe --help
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure

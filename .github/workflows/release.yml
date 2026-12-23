@@ -52,6 +52,7 @@ jobs:
         run: |
           mkdir -p stage/shaders stage/assets dist
           cp build/vulkan_renderer stage/
+          strip stage/vulkan_renderer
           cp -r shaders/compiled stage/shaders/compiled
           cp -r assets/. stage/assets/
           cp LICENSE stage/
@@ -81,6 +82,8 @@ jobs:
         run: |
           cmake --preset windows-msvc
           cmake --build --preset windows-release
+      - name: Smoke test the executable
+        run: ./build/Release/vulkan_renderer.exe --help
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Package release archive
