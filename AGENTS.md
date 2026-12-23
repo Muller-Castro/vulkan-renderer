@@ -198,8 +198,9 @@ docs/             PLAN.md, ARCHITECTURE.md, BENCHMARKING.md, RENDERDOC.md, image
 - Core renderer implemented: render graph, forward+ PBR, shadow map, GPU culling/indirect
   draws (camera + shadow-caster culling with `--no-shadow-cull` and the `wide` scene preset),
   bloom/tonemap, windowed + headless modes, optional persistent pipeline cache, benchmark
-  mode, profiling, tests, CI, Docker/devcontainer, and documentation (`docs/ARCHITECTURE.md`,
-  `docs/BENCHMARKING.md`, `docs/RENDERDOC.md`, `README.md`).
+  mode, profiling, tests, CI, Docker/devcontainer, a tag-triggered release workflow for
+  prebuilt Linux/Windows archives with `scripts/install.sh`/`install.ps1`, and documentation
+  (`docs/ARCHITECTURE.md`, `docs/BENCHMARKING.md`, `docs/RENDERDOC.md`, `README.md`).
 - Verification loop: `ctest --test-dir build --output-on-failure`, the headless smoke test
   (NVIDIA and lavapipe), validation layers clean, and `pre-commit run --all-files`.
 - Known limitations and measured trade-offs are listed in `README.md` and

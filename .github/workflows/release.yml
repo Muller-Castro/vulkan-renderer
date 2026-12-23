@@ -1,0 +1,130 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # Asset names are stable across releases so the install scripts can use
+  # /releases/latest/download/<asset>.
+  LINUX_ASSET: vulkan-renderer-linux-x86_64.tar.gz
+  WINDOWS_ASSET: vulkan-renderer-windows-x64.zip
+
+jobs:
+  linux:
+    name: Linux release artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config g++ \
+            libvulkan-dev vulkan-tools vulkan-validationlayers mesa-vulkan-drivers \
+            glslang-tools spirv-tools \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxxf86vm-dev
+      - name: Configure and build (Clang, Release)
+        run: |
+          cmake --preset linux-release
+          cmake --build --preset linux-release
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Headless lavapipe smoke test
+        run: |
+          ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)
+          VK_ICD_FILENAMES="$ICD" ./build/vulkan_renderer --headless --frames 2 --width 640 --height 360 \
+            --screenshot smoke.png --validation
+          test -s smoke.png
+      - name: Package and verify release archive
+        run: |
+          mkdir -p stage/shaders stage/assets dist
+          cp build/vulkan_renderer stage/
+          cp -r shaders/compiled stage/shaders/compiled
+          cp -r assets/. stage/assets/
+          cp LICENSE stage/
+          tar -czf "dist/${LINUX_ASSET}" -C stage vulkan_renderer shaders assets LICENSE
+          mkdir -p /tmp/vr-package-check
+          tar -xzf "dist/${LINUX_ASSET}" -C /tmp/vr-package-check
+          ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)
+          VK_ICD_FILENAMES="$ICD" /tmp/vr-package-check/vulkan_renderer --headless --frames 1 \
+            --width 320 --height 180 --screenshot /tmp/vr-package-check.png
+          test -s /tmp/vr-package-check.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-dist
+          path: dist/${{ env.LINUX_ASSET }}
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows release artifact
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure and build (MSVC)
+        run: |
+          cmake --preset windows-msvc
+          cmake --build --preset windows-release
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage/shaders, stage/assets, dist | Out-Null
+          Copy-Item build/Release/vulkan_renderer.exe stage/
+          Copy-Item -Recurse shaders/compiled stage/shaders/
+          Copy-Item -Recurse assets/* stage/assets/
+          Copy-Item LICENSE stage/
+          Compress-Archive -Path stage/* -DestinationPath "dist/$env:WINDOWS_ASSET" -Force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-dist
+          path: dist/${{ env.WINDOWS_ASSET }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-dist
+          path: dist
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum "${LINUX_ASSET}" "${WINDOWS_ASSET}" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "vulkan-renderer ${GITHUB_REF_NAME}" \
+            --generate-notes

@@ -18,6 +18,12 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 option(VR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(VR_BUILD_TESTS "Build unit tests" ON)
 
+if(MSVC)
+    # Link the MSVC runtime statically so the executable runs on Windows machines without the
+    # Visual C++ Redistributable installed (important for the prebuilt release archive).
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 include(cmake/Dependencies.cmake)
 include(cmake/CompileShaders.cmake)
 

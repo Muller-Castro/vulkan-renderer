@@ -39,3 +39,17 @@ cmake --preset linux-release && cmake --build --preset linux-release
 variables in the shell script, or `-Frames` / `-Warmup` in PowerShell. Use absolute paths or
 run from the repository root; the benchmark prints the exact GPU, driver, Vulkan API version,
 resolution, instance count, and settings with every run.
+
+### `install.sh` / `install.ps1`
+
+End-user installers for the prebuilt release archives (Linux x86_64 `.tar.gz`, Windows x64
+`.zip`) produced by the tag-triggered [Release workflow](../.github/workflows/release.yml). Each
+script downloads the latest (or `VULKAN_RENDERER_VERSION`-pinned) archive and `SHA256SUMS` from
+GitHub Releases, verifies the SHA-256 checksum, extracts the binary with its `shaders/` and
+`assets/` data, and creates a `vulkan-renderer` launcher (`~/.local/bin/vulkan-renderer` on
+Linux, `%USERPROFILE%\.local\bin\vulkan-renderer.cmd` on Windows). Override locations with
+`VULKAN_RENDERER_INSTALL_DIR` / `VULKAN_RENDERER_BIN_DIR` and the repository with
+`VULKAN_RENDERER_REPO`.
+
+Contributors building from source should use the CMake presets in the README; these scripts are
+only for running a released build.

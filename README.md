@@ -13,6 +13,39 @@ and built-in CPU/GPU profiling with a benchmark mode.
 32 point lights, one shadowed directional light, 1280×720. Rendered on an NVIDIA GeForce
 RTX 3060 (driver 620.85.02, Vulkan 1.4.357) with validation layers enabled.*
 
+## Download & run (no build required)
+
+Prebuilt packages for the latest release are attached to
+[GitHub Releases](https://github.com/Muller-Castro/vulkan-renderer/releases):
+`vulkan-renderer-linux-x86_64.tar.gz` (Linux x86_64, glibc 2.39+, e.g. Ubuntu 24.04 or newer)
+and `vulkan-renderer-windows-x64.zip` (Windows x64). A Vulkan loader and Vulkan 1.3-capable
+GPU driver are the only runtime requirements; the archives include the binary, compiled
+shaders, assets and license.
+
+**Linux (x86_64):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.sh | bash
+```
+
+Installs to `~/.local/share/vulkan-renderer`, creates a `vulkan-renderer` launcher in
+`~/.local/bin`, and verifies the release's SHA-256 checksum. Pin a version with
+`VULKAN_RENDERER_VERSION=v0.1.0`. You can also download the `.tar.gz` and run `./vulkan_renderer`
+from the extracted directory.
+
+**Windows (x64):**
+
+```powershell
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Muller-Castro/vulkan-renderer/main/scripts/install.ps1" -OutFile install.ps1; .\install.ps1
+```
+
+Installs to `%LOCALAPPDATA%\vulkan-renderer`, creates a `vulkan-renderer` launcher in
+`%USERPROFILE%\.local\bin`, and verifies the release's SHA-256 checksum. You can also download
+the `.zip`, extract it and run `vulkan_renderer.exe`.
+
+Releases are produced by the [Release workflow](.github/workflows/release.yml) when a `v*` tag
+is pushed.
+
 ## Features
 
 - **Native Vulkan 1.3** — dynamic rendering, `synchronization2` barriers, explicit layouts and
@@ -261,7 +294,7 @@ shaders/        HLSL sources + common headers; shaders/compiled/ has committed S
 tests/          Unit tests (math, render graph, pipeline cache, CLI, job system)
 assets/         Robot-head glTF asset + LICENSE attribution
 docs/           PLAN, ARCHITECTURE, BENCHMARKING, RENDERDOC, screenshots
-scripts/        Benchmark matrix helpers (.sh/.ps1)
+scripts/        Benchmark matrix helpers and release install scripts (.sh/.ps1)
 ```
 
 ## Limitations & future work
